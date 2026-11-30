@@ -86,7 +86,7 @@ fi
 # Merge rather than overwrite: settings.json may hold unrelated keys, and a
 # clobber would silently drop them. CCENV_SKIP_ATTRIBUTION=1 is test-only.
 if [ "${CCENV_SKIP_ATTRIBUTION:-}" != "1" ] && command -v python3 >/dev/null 2>&1; then
-	if python3 - "$HOME/.claude/settings.json" <<-'PY'
+	if python3 - "$HOME/.claude/settings.json" <<-'PY'; then
 		import json, os, sys
 
 		path = sys.argv[1]
@@ -135,7 +135,6 @@ if [ "${CCENV_SKIP_ATTRIBUTION:-}" != "1" ] && command -v python3 >/dev/null 2>&
 		    fh.write("\n")
 		os.replace(tmp, path)
 	PY
-	then
 		log "Attribution: set commit/pr footers empty and sessionUrl=false. Auto mode: configured home infrastructure and loop run records."
 	elif [ $? -eq 2 ]; then
 		log "Attribution and auto mode: already correct."

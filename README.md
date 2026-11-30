@@ -29,7 +29,7 @@ bash /tmp/ccenv-bootstrap.sh
 `raw.githubusercontent.com` is on the default network allowlist, so this works even on
 the most restricted network access level. Bumping the version comment forces a cache
 rebuild the next time an environment starts. Update that comment in the live
-environment's Setup script field too; changing this README does not rebuild it.
+environment's Setup script field too; changing this readme does not rebuild it.
 
 Bootstrap seeds attribution and `autoMode` settings before Claude Code launches.
 Auto mode keeps `$defaults`, identifies Luke's home infrastructure, and allows

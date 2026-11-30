@@ -9,7 +9,7 @@ a credential belongs in this repository.
 
 | Phase                         | File                     | Runs                                              | Contains                                                                         |
 | ----------------------------- | ------------------------ | ------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Setup (once, snapshotted)     | `bootstrap.sh`           | As root, before Claude Code launches              | Tools only — mise, tailscale, op CLI, obscura, ssh client, toolchain warm-up. Never secrets. |
+| Setup (once, snapshotted)     | `bootstrap.sh`           | As root, before Claude Code launches              | Tools only — mise, tailscale, op CLI, obscura, toolchain warm-up. Never secrets. |
 | Session start (every session) | `hooks/session-start.sh` | After Claude Code launches, on every start/resume | Secrets and per-session state — tailnet join, 1Password-backed config.           |
 
 The split exists because the setup script's output is snapshotted for reuse; anything

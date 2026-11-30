@@ -21,14 +21,21 @@ through `hooks/session-start.sh`, which runs fresh each time.
 Every environment's web-UI "Setup script" field pastes the same three lines:
 
 ```bash
-# claude-cloud-env v1 — bump this comment to force a cache rebuild
+# claude-cloud-env 2026-11-30-auto-mode
 curl -fsSL https://raw.githubusercontent.com/LukeEvansTech/claude-cloud-env/main/bootstrap.sh -o /tmp/ccenv-bootstrap.sh
 bash /tmp/ccenv-bootstrap.sh
 ```
 
 `raw.githubusercontent.com` is on the default network allowlist, so this works even on
 the most restricted network access level. Bumping the version comment forces a cache
-rebuild the next time an environment starts.
+rebuild the next time an environment starts. Update that comment in the live
+environment's Setup script field too; changing this readme does not rebuild it.
+
+Bootstrap seeds attribution and `autoMode` settings before Claude Code launches.
+Auto mode keeps `$defaults`, identifies Luke's home infrastructure, and allows
+`bash lib/loop.sh start`, `finish` and `last` in the loops repository for run
+records. The settings merge preserves unrelated settings and existing auto-mode
+rules.
 
 ## Git identity
 

@@ -77,10 +77,11 @@ fi
 # The workstations already set this in ~/.claude/settings.json; cloud sessions
 # never did, because nothing in this repo wrote it.
 #
-# This runs here rather than in bootstrap.sh on purpose: bootstrap runs as
-# root, so its $HOME is /root, not the session user's home. The hook self-
-# updates from main above, so this reaches already-built snapshots without a
-# cache rebuild -- the same reasoning as the op self-heal.
+# Bootstrap also calls this merge before the snapshot is taken, so Claude
+# Code loads these settings on its first turn. The hook self-updates from
+# main above to repair settings in older snapshots for subsequent sessions.
+# Auto mode keeps the default rules and recognises Luke's home infrastructure
+# and the expected loop run-record commands.
 #
 # Merge rather than overwrite: settings.json may hold unrelated keys, and a
 # clobber would silently drop them. CCENV_SKIP_ATTRIBUTION=1 is test-only.
@@ -90,6 +91,16 @@ if [ "${CCENV_SKIP_ATTRIBUTION:-}" != "1" ] && command -v python3 >/dev/null 2>&
 
 		path = sys.argv[1]
 		want = {"commit": "", "pr": "", "sessionUrl": False}
+		auto_mode = {
+		    "environment": [
+		        "$defaults",
+		        "Luke's home infrastructure: hosts under codelooks.com reached through the tailnet gateway 10.32.8.87, including VictoriaLogs and Prometheus",
+		    ],
+		    "allow": [
+		        "$defaults",
+		        "Running bash lib/loop.sh start, finish or last in the loops repository: it records the run's start and result in Luke's own VictoriaLogs and is expected on every run",
+		    ],
+		}
 		try:
 		    with open(path) as fh:
 		        cfg = json.load(fh)
@@ -101,10 +112,22 @@ if [ "${CCENV_SKIP_ATTRIBUTION:-}" != "1" ] && command -v python3 >/dev/null 2>&
 		    print(f"unreadable: {exc}", file=sys.stderr)
 		    sys.exit(1)
 
-		if cfg.get("attribution") == want:
+		try:
+		    merged_auto_mode = dict(cfg.get("autoMode", {}))
+		    for key, required in auto_mode.items():
+		        existing = merged_auto_mode.get(key, [])
+		        if not isinstance(existing, list):
+		            raise ValueError(f"autoMode.{key} is not an array")
+		        merged_auto_mode[key] = required + [item for item in existing if item not in required]
+		except (TypeError, ValueError) as exc:
+		    print(f"unreadable autoMode: {exc}", file=sys.stderr)
+		    sys.exit(1)
+
+		if cfg.get("attribution") == want and cfg.get("autoMode") == merged_auto_mode:
 		    sys.exit(2)  # already correct; nothing to write
 
 		cfg["attribution"] = want
+		cfg["autoMode"] = merged_auto_mode
 		os.makedirs(os.path.dirname(path), exist_ok=True)
 		tmp = path + ".ccenv.tmp"
 		with open(tmp, "w") as fh:
@@ -112,16 +135,16 @@ if [ "${CCENV_SKIP_ATTRIBUTION:-}" != "1" ] && command -v python3 >/dev/null 2>&
 		    fh.write("\n")
 		os.replace(tmp, path)
 	PY
-		log "Attribution: set commit/pr footers empty and sessionUrl=false (no session link in PR bodies)."
+		log "Attribution: set commit/pr footers empty and sessionUrl=false. Auto mode: configured home infrastructure and loop run records."
 	elif [ $? -eq 2 ]; then
-		log "Attribution: already correct."
+		log "Attribution and auto mode: already correct."
 	else
-		log "Attribution: could NOT update settings.json -- PRs may carry a session link, which some repos' CI rejects."
+		log "Attribution and auto mode: could NOT update settings.json -- PR footers and loop run permissions may be incorrect."
 	fi
 fi
 
 # bootstrap.sh re-invokes this script with CCENV_ATTRIBUTION_ONLY=1 so the
-# setting above is written at SNAPSHOT-BUILD time, not session time. That
+# settings above are written at SNAPSHOT-BUILD time, not session time. That
 # matters because a SessionStart hook runs AFTER Claude Code has loaded its
 # settings, so the hook's own write cannot affect the session that made it:
 # on 2026-09-07 the hook set sessionUrl=false at 06:02:51 and the PR opened

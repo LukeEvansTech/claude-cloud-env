@@ -105,12 +105,14 @@ else
 	log "WARN: loop helper not installed (non-fatal)"
 fi
 
-# Seed the attribution setting into the SNAPSHOT. Claude Code otherwise stamps
+# Seed attribution and auto-mode settings into the SNAPSHOT before Claude
+# Code loads them. Auto mode recognises the home infrastructure and expected
+# loop run-record commands. Claude Code otherwise stamps
 # a claude.ai/code/session URL into PR bodies, and talos-cluster's `Scan PR
 # title and body` check rejects those, so every PR a cloud routine opens there
 # fails CI until the footer is stripped.
 #
-# The hook writes the same setting, but a SessionStart hook runs AFTER Claude
+# The hook writes the same settings, but a SessionStart hook runs AFTER Claude
 # Code has loaded its settings, so its write cannot affect the session that
 # made it — on 2026-09-07 it wrote sessionUrl=false at 06:02:51 and the PR
 # opened at 06:09:39 still carried the footer. Writing it here, before the
@@ -124,7 +126,7 @@ fi
 # reads. Never fatal: a snapshot without it degrades to the old behaviour.
 if ! CLAUDE_CODE_REMOTE=true CCENV_UPDATED=1 CCENV_ATTRIBUTION_ONLY=1 \
 	bash /opt/claude-cloud-env/session-start.sh; then
-	log "WARN: attribution seed failed (non-fatal); PRs may carry a session link"
+	log "WARN: settings seed failed (non-fatal); attribution and auto mode may be missing"
 fi
 
 # mise shims for non-interactive shells (assumes the setup script runs as

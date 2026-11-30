@@ -21,7 +21,7 @@ through `hooks/session-start.sh`, which runs fresh each time.
 Every environment's web-UI "Setup script" field pastes the same three lines:
 
 ```bash
-# claude-cloud-env 2026-11-30-auto-mode
+# claude-cloud-env 2026-11-30-ssh-client
 curl -fsSL https://raw.githubusercontent.com/LukeEvansTech/claude-cloud-env/main/bootstrap.sh -o /tmp/ccenv-bootstrap.sh
 bash /tmp/ccenv-bootstrap.sh
 ```

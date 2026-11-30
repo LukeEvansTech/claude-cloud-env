@@ -34,6 +34,17 @@ if ! command -v tailscaled >/dev/null 2>&1; then
 	rm -rf /tmp/ts.tgz "/tmp/tailscale_${TS_VERSION}_amd64"
 fi
 
+# SSH client and netcat, for a task that reads a host over the tailnet: ssh
+# reaches it through tailscaled's SOCKS5 proxy with `nc -X 5` as the proxy
+# command. Neither is in the base image. Non-fatal, like obscura: a task that
+# needs them reports the missing tool itself.
+if ! command -v ssh >/dev/null 2>&1 || ! command -v nc >/dev/null 2>&1; then
+	log "installing openssh-client and netcat-openbsd"
+	if ! { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssh-client netcat-openbsd; }; then
+		log "WARN: ssh client install failed (non-fatal)"
+	fi
+fi
+
 # Direct binary install to /usr/local/bin (PATH-independent), matching the
 # tailscale install above — NOT `mise use --global`, which puts op in mise's
 # shims dir. Shims are only on PATH via /etc/profile.d/claude-cloud-env.sh,

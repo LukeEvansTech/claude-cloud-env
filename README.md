@@ -9,7 +9,7 @@ a credential belongs in this repository.
 
 | Phase                         | File                     | Runs                                              | Contains                                                                         |
 | ----------------------------- | ------------------------ | ------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Setup (once, snapshotted)     | `bootstrap.sh`           | As root, before Claude Code launches              | Tools only — mise, tailscale, op CLI, obscura, toolchain warm-up. Never secrets. |
+| Setup (once, snapshotted)     | `bootstrap.sh`           | As root, before Claude Code launches              | Tools only — mise, tailscale, op CLI, obscura, ssh client, toolchain warm-up. Never secrets. |
 | Session start (every session) | `hooks/session-start.sh` | After Claude Code launches, on every start/resume | Secrets and per-session state — tailnet join, 1Password-backed config.           |
 
 The split exists because the setup script's output is snapshotted for reuse; anything
@@ -21,7 +21,7 @@ through `hooks/session-start.sh`, which runs fresh each time.
 Every environment's web-UI "Setup script" field pastes the same three lines:
 
 ```bash
-# claude-cloud-env 2026-11-30-auto-mode
+# claude-cloud-env 2026-11-30-ssh-client
 curl -fsSL https://raw.githubusercontent.com/LukeEvansTech/claude-cloud-env/main/bootstrap.sh -o /tmp/ccenv-bootstrap.sh
 bash /tmp/ccenv-bootstrap.sh
 ```

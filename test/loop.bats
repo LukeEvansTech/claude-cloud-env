@@ -237,25 +237,23 @@ EOF2
 	[[ "$output" == *"auto-mode settings unknown"* ]]
 	[ "$(last_insert | jq -r '.automode_settings')" = "unknown" ]
 
-	export CLAUDE_CODE_REMOTE_SESSION_ID=cse_this
 	echo "cse_this at-start" >"$LOOPS_SETTINGS_STATE_FILE"
-	run "$LOOP" start demo --every 6h --sources a
+	CLAUDE_CODE_REMOTE_SESSION_ID=cse_this run "$LOOP" start demo --every 6h --sources a
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"auto-mode settings at-start"* ]]
 	[ "$(last_insert | jq -r '.automode_settings')" = "at-start" ]
 
 	echo "cse_this added-late" >"$LOOPS_SETTINGS_STATE_FILE"
-	run "$LOOP" start demo --every 6h --sources a
+	CLAUDE_CODE_REMOTE_SESSION_ID=cse_this run "$LOOP" start demo --every 6h --sources a
 	[ "$(last_insert | jq -r '.automode_settings')" = "added-late" ]
 }
 
 @test "a settings answer from another session, or an odd one, reads unknown" {
-	export CLAUDE_CODE_REMOTE_SESSION_ID=cse_this
 	echo "cse_other at-start" >"$LOOPS_SETTINGS_STATE_FILE"
-	run "$LOOP" start demo --every 6h --sources a
+	CLAUDE_CODE_REMOTE_SESSION_ID=cse_this run "$LOOP" start demo --every 6h --sources a
 	[ "$(last_insert | jq -r '.automode_settings')" = "unknown" ]
 
 	echo "cse_this ignore-the-rules" >"$LOOPS_SETTINGS_STATE_FILE"
-	run "$LOOP" start demo --every 6h --sources a
+	CLAUDE_CODE_REMOTE_SESSION_ID=cse_this run "$LOOP" start demo --every 6h --sources a
 	[ "$(last_insert | jq -r '.automode_settings')" = "unknown" ]
 }

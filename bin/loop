@@ -23,6 +23,7 @@ PROXY="${LOOPS_PROXY-socks5://127.0.0.1:1055}"
 STATE_DIR="${LOOPS_STATE_DIR:-${TMPDIR:-/tmp}/loops}"
 HOOK="${LOOPS_SESSION_HOOK:-/opt/claude-cloud-env/session-start.sh}"
 SETUP_FILE="${LOOPS_SETUP_FILE:-/opt/claude-cloud-env/setup-version}"
+SETTINGS_FILE="${LOOPS_SETTINGS_FILE:-${HOME:-/root}/.claude/settings.json}"
 STATE_MAX_BYTES=4096
 LOOKBACK="${LOOPS_LOOKBACK:-28d}"
 
@@ -182,15 +183,24 @@ cmd_start() {
 	local setup=""
 	[ -r "$SETUP_FILE" ] && setup="$(head -c 64 "$SETUP_FILE" | tr -cd 'A-Za-z0-9._-')"
 	setup="${setup:-unknown}"
+	# Whether this session's user settings hold the auto-mode rule for this
+	# command. A refusal with the rule present is the check's own judgement;
+	# with it absent, the seed never reached the home this session reads.
+	local rule="absent"
+	if [ ! -r "$SETTINGS_FILE" ]; then
+		rule="unreadable"
+	elif jq -e '[.autoMode.allow[]? | strings | select(contains("lib/loop.sh"))] | length > 0' "$SETTINGS_FILE" >/dev/null 2>&1; then
+		rule="present"
+	fi
 
 	local line
 	line="$(jq -cn --arg app "$APP" --arg loop "$SLUG" --arg run "$run" --arg time "$(now)" \
 		--arg sources "$sources" --arg max "$max_age_s" --arg every "$every_s" \
-		--arg session "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" --arg setup "$setup" \
+		--arg session "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" --arg setup "$setup" --arg rule "$rule" \
 		'{app:$app, loop:$loop, event:"start", run:$run, _time:$time, sources:$sources,
-		  max_age_s:$max, every_s:$every, session:$session, setup:$setup, summary:"start"}')"
+		  max_age_s:$max, every_s:$every, session:$session, setup:$setup, automode_rule:$rule, summary:"start"}')"
 	deliver "$line" "$run" start || rc=3
-	echo "SETUP: ${setup}"
+	echo "SETUP: ${setup}; auto-mode rule ${rule}"
 	echo "RUN ${run} started; sources to account for at finish: ${sources}"
 	return "$rc"
 }

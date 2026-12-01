@@ -135,11 +135,28 @@ if [ "${CCENV_SKIP_ATTRIBUTION:-}" != "1" ] && command -v python3 >/dev/null 2>&
 		    fh.write("\n")
 		os.replace(tmp, path)
 	PY
+		ccenv_settings_state="added-late"
 		log "Attribution: set commit/pr footers empty and sessionUrl=false. Auto mode: configured home infrastructure and loop run records."
 	elif [ $? -eq 2 ]; then
+		ccenv_settings_state="at-start"
 		log "Attribution and auto mode: already correct."
 	else
+		ccenv_settings_state="failed"
 		log "Attribution and auto mode: could NOT update settings.json -- PR footers and loop run permissions may be incorrect."
+	fi
+	# What this session's FIRST hook run found, for `loop start` to report.
+	# "at-start" means the settings were already on disk when Claude Code
+	# loaded them; "added-late" means this write came too late for the
+	# session that made it. Later runs in the same session (a resume, or
+	# `loop start` calling the hook) must not overwrite the first answer.
+	if [ "${CCENV_ATTRIBUTION_ONLY:-}" != "1" ]; then
+		ccenv_state_file="${CCENV_SETTINGS_STATE_FILE:-/opt/claude-cloud-env/settings-at-start}"
+		ccenv_sid="${CLAUDE_CODE_REMOTE_SESSION_ID:-none}"
+		ccenv_seen=""
+		[ -r "$ccenv_state_file" ] && read -r ccenv_seen _ <"$ccenv_state_file"
+		if [ "$ccenv_seen" != "$ccenv_sid" ]; then
+			{ printf '%s %s\n' "$ccenv_sid" "$ccenv_settings_state" >"$ccenv_state_file"; } 2>/dev/null || true
+		fi
 	fi
 fi
 

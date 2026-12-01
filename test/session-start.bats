@@ -565,3 +565,25 @@ attribution_runner() {
 	[ "$status" -eq 0 ]
 	[ ! -e "$HOME/.claude/settings.json" ]
 }
+
+@test "settings state: the first run of a session records what it found, later runs keep it" {
+	attribution_runner "$BATS_TEST_TMPDIR"
+	export CCENV_SETTINGS_STATE_FILE="$BATS_TEST_TMPDIR/settings-at-start"
+	export CLAUDE_CODE_REMOTE_SESSION_ID=cse_one
+	run bash "$BATS_TEST_TMPDIR/runner.sh" "$BATS_TEST_TMPDIR/block.sh"
+	[ "$(cat "$CCENV_SETTINGS_STATE_FILE")" = "cse_one added-late" ]
+	# The settings are on disk now, but this session still started without them.
+	run bash "$BATS_TEST_TMPDIR/runner.sh" "$BATS_TEST_TMPDIR/block.sh"
+	[ "$(cat "$CCENV_SETTINGS_STATE_FILE")" = "cse_one added-late" ]
+	# The next session starts with them.
+	export CLAUDE_CODE_REMOTE_SESSION_ID=cse_two
+	run bash "$BATS_TEST_TMPDIR/runner.sh" "$BATS_TEST_TMPDIR/block.sh"
+	[ "$(cat "$CCENV_SETTINGS_STATE_FILE")" = "cse_two at-start" ]
+}
+
+@test "settings state: the snapshot build does not record a session answer" {
+	attribution_runner "$BATS_TEST_TMPDIR"
+	export CCENV_SETTINGS_STATE_FILE="$BATS_TEST_TMPDIR/settings-at-start"
+	CCENV_ATTRIBUTION_ONLY=1 run bash "$BATS_TEST_TMPDIR/runner.sh" "$BATS_TEST_TMPDIR/block.sh"
+	[ ! -e "$CCENV_SETTINGS_STATE_FILE" ]
+}

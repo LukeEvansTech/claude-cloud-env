@@ -237,11 +237,11 @@ EOF2
 	[[ "$output" == *"auto-mode rule unreadable"* ]]
 	[ "$(last_insert | jq -r '.automode_rule')" = "unreadable" ]
 
-	echo '{"autoMode":{"allow":["$defaults"]}}' >"$LOOPS_SETTINGS_FILE"
+	echo '{"autoMode":{"allow":["another rule"]}}' >"$LOOPS_SETTINGS_FILE"
 	run "$LOOP" start demo --every 6h --sources a
 	[ "$(last_insert | jq -r '.automode_rule')" = "absent" ]
 
-	echo '{"autoMode":{"allow":["$defaults","Running bash lib/loop.sh start"]}}' >"$LOOPS_SETTINGS_FILE"
+	echo '{"autoMode":{"allow":["another rule","Running bash lib/loop.sh start"]}}' >"$LOOPS_SETTINGS_FILE"
 	run "$LOOP" start demo --every 6h --sources a
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"auto-mode rule present"* ]]

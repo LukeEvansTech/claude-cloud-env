@@ -123,7 +123,8 @@ if [ "${CCENV_SKIP_ATTRIBUTION:-}" != "1" ] && command -v python3 >/dev/null 2>&
 		    print(f"unreadable autoMode: {exc}", file=sys.stderr)
 		    sys.exit(1)
 
-		if cfg.get("attribution") == want and cfg.get("autoMode") == merged_auto_mode:
+		auto_mode_was_set = cfg.get("autoMode") == merged_auto_mode
+		if cfg.get("attribution") == want and auto_mode_was_set:
 		    sys.exit(2)  # already correct; nothing to write
 
 		cfg["attribution"] = want
@@ -134,15 +135,26 @@ if [ "${CCENV_SKIP_ATTRIBUTION:-}" != "1" ] && command -v python3 >/dev/null 2>&
 		    json.dump(cfg, fh, indent=2)
 		    fh.write("\n")
 		os.replace(tmp, path)
+		if auto_mode_was_set:
+		    sys.exit(3)  # written, but only the attribution part was missing
 	PY
 		ccenv_settings_state="added-late"
 		log "Attribution: set commit/pr footers empty and sessionUrl=false. Auto mode: configured home infrastructure and loop run records."
-	elif [ $? -eq 2 ]; then
-		ccenv_settings_state="at-start"
-		log "Attribution and auto mode: already correct."
 	else
-		ccenv_settings_state="failed"
-		log "Attribution and auto mode: could NOT update settings.json -- PR footers and loop run permissions may be incorrect."
+		case $? in
+		2)
+			ccenv_settings_state="at-start"
+			log "Attribution and auto mode: already correct."
+			;;
+		3)
+			ccenv_settings_state="at-start"
+			log "Attribution: set commit/pr footers empty and sessionUrl=false. Auto mode: already correct."
+			;;
+		*)
+			ccenv_settings_state="failed"
+			log "Attribution and auto mode: could NOT update settings.json -- PR footers and loop run permissions may be incorrect."
+			;;
+		esac
 	fi
 	# What this session's FIRST hook run found, for `loop start` to report.
 	# "at-start" means the settings were already on disk when Claude Code

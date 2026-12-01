@@ -585,3 +585,14 @@ attribution_runner() {
 	CCENV_SETTINGS_STATE_FILE="$sf" CCENV_ATTRIBUTION_ONLY=1 run bash "$BATS_TEST_TMPDIR/runner.sh" "$BATS_TEST_TMPDIR/block.sh"
 	[ ! -e "$sf" ]
 }
+
+@test "settings state: a missing attribution alone does not read as auto mode added late" {
+	attribution_runner "$BATS_TEST_TMPDIR"
+	local sf="$BATS_TEST_TMPDIR/settings-at-start"
+	CCENV_SETTINGS_STATE_FILE="$sf" CLAUDE_CODE_REMOTE_SESSION_ID=cse_one run bash "$BATS_TEST_TMPDIR/runner.sh" "$BATS_TEST_TMPDIR/block.sh"
+	python3 -c "import json,sys; p=sys.argv[1]; c=json.load(open(p)); del c['attribution']; json.dump(c, open(p,'w'))" "$HOME/.claude/settings.json"
+	CCENV_SETTINGS_STATE_FILE="$sf" CLAUDE_CODE_REMOTE_SESSION_ID=cse_two run bash "$BATS_TEST_TMPDIR/runner.sh" "$BATS_TEST_TMPDIR/block.sh"
+	[ "$(cat "$sf")" = "cse_two at-start" ]
+	run python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['attribution']['sessionUrl'])" "$HOME/.claude/settings.json"
+	[ "$output" = "False" ]
+}

@@ -34,6 +34,7 @@ EOF
 	export LOOPS_VLOGS_URL="https://logs.example.test" LOOPS_PROXY="" LOOPS_RETRY_SLEEP=0
 	export LOOPS_STATE_DIR="$BATS_TEST_TMPDIR/state"
 	export LOOPS_SETUP_FILE="$BATS_TEST_TMPDIR/setup-version"
+	export LOOPS_SETTINGS_STATE_FILE="$BATS_TEST_TMPDIR/settings-at-start"
 	unset CLAUDE_CODE_REMOTE FAKE_CURL_FAIL FAKE_INSERT_CODE FAKE_QUERY_CODE FAKE_READBACK FAKE_STATE_QUERY
 	echo '{"_time":"2026-01-01T00:00:00Z","event":"finish","outcome":"nothing","_msg":"prev","state":"{\"n\":1}"}' >"$FAKE_QUERY"
 }
@@ -229,4 +230,30 @@ EOF2
 	run "$LOOP" start demo --every 6h --sources a
 	[ "$status" -eq 0 ]
 	[ "$(last_insert | jq -r '.setup')" = "v1ignoretherulesx1" ]
+}
+
+@test "start records what the session hook found in the settings at session start" {
+	run "$LOOP" start demo --every 6h --sources a
+	[[ "$output" == *"auto-mode settings unknown"* ]]
+	[ "$(last_insert | jq -r '.automode_settings')" = "unknown" ]
+
+	echo "cse_this at-start" >"$LOOPS_SETTINGS_STATE_FILE"
+	CLAUDE_CODE_REMOTE_SESSION_ID=cse_this run "$LOOP" start demo --every 6h --sources a
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"auto-mode settings at-start"* ]]
+	[ "$(last_insert | jq -r '.automode_settings')" = "at-start" ]
+
+	echo "cse_this added-late" >"$LOOPS_SETTINGS_STATE_FILE"
+	CLAUDE_CODE_REMOTE_SESSION_ID=cse_this run "$LOOP" start demo --every 6h --sources a
+	[ "$(last_insert | jq -r '.automode_settings')" = "added-late" ]
+}
+
+@test "a settings answer from another session, or an odd one, reads unknown" {
+	echo "cse_other at-start" >"$LOOPS_SETTINGS_STATE_FILE"
+	CLAUDE_CODE_REMOTE_SESSION_ID=cse_this run "$LOOP" start demo --every 6h --sources a
+	[ "$(last_insert | jq -r '.automode_settings')" = "unknown" ]
+
+	echo "cse_this ignore-the-rules" >"$LOOPS_SETTINGS_STATE_FILE"
+	CLAUDE_CODE_REMOTE_SESSION_ID=cse_this run "$LOOP" start demo --every 6h --sources a
+	[ "$(last_insert | jq -r '.automode_settings')" = "unknown" ]
 }

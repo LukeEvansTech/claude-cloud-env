@@ -23,6 +23,7 @@ PROXY="${LOOPS_PROXY-socks5://127.0.0.1:1055}"
 STATE_DIR="${LOOPS_STATE_DIR:-${TMPDIR:-/tmp}/loops}"
 HOOK="${LOOPS_SESSION_HOOK:-/opt/claude-cloud-env/session-start.sh}"
 SETUP_FILE="${LOOPS_SETUP_FILE:-/opt/claude-cloud-env/setup-version}"
+SETTINGS_STATE_FILE="${LOOPS_SETTINGS_STATE_FILE:-/opt/claude-cloud-env/settings-at-start}"
 STATE_MAX_BYTES=4096
 LOOKBACK="${LOOPS_LOOKBACK:-28d}"
 
@@ -182,15 +183,24 @@ cmd_start() {
 	local setup=""
 	[ -r "$SETUP_FILE" ] && setup="$(head -c 64 "$SETUP_FILE" | tr -cd 'A-Za-z0-9._-')"
 	setup="${setup:-unknown}"
+	# Whether the auto-mode settings were on disk when this session started,
+	# as its first session-hook run found them. "at-start": loaded by Claude
+	# Code, so a refusal is the check's own judgement. "added-late": the
+	# snapshot lacked them and the hook's write came too late for this session.
+	local rule="unknown" seen="" state=""
+	[ -r "$SETTINGS_STATE_FILE" ] && read -r seen state _ <"$SETTINGS_STATE_FILE"
+	if [ "$seen" = "${CLAUDE_CODE_REMOTE_SESSION_ID:-none}" ]; then
+		case "$state" in at-start | added-late | failed) rule="$state" ;; esac
+	fi
 
 	local line
 	line="$(jq -cn --arg app "$APP" --arg loop "$SLUG" --arg run "$run" --arg time "$(now)" \
 		--arg sources "$sources" --arg max "$max_age_s" --arg every "$every_s" \
-		--arg session "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" --arg setup "$setup" \
+		--arg session "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" --arg setup "$setup" --arg rule "$rule" \
 		'{app:$app, loop:$loop, event:"start", run:$run, _time:$time, sources:$sources,
-		  max_age_s:$max, every_s:$every, session:$session, setup:$setup, summary:"start"}')"
+		  max_age_s:$max, every_s:$every, session:$session, setup:$setup, automode_settings:$rule, summary:"start"}')"
 	deliver "$line" "$run" start || rc=3
-	echo "SETUP: ${setup}"
+	echo "SETUP: ${setup}; auto-mode settings ${rule}"
 	echo "RUN ${run} started; sources to account for at finish: ${sources}"
 	return "$rc"
 }

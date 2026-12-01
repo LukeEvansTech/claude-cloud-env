@@ -123,8 +123,11 @@ if [ "${CCENV_SKIP_ATTRIBUTION:-}" != "1" ] && command -v python3 >/dev/null 2>&
 		    print(f"unreadable autoMode: {exc}", file=sys.stderr)
 		    sys.exit(1)
 
-		auto_mode_was_set = cfg.get("autoMode") == merged_auto_mode
-		if cfg.get("attribution") == want and auto_mode_was_set:
+		# Present means every required entry was there, in any order: the
+		# merge below may still reorder the lists without having added one.
+		have = cfg.get("autoMode", {})
+		auto_mode_was_set = all(item in have.get(key, []) for key, required in auto_mode.items() for item in required)
+		if cfg.get("attribution") == want and cfg.get("autoMode") == merged_auto_mode:
 		    sys.exit(2)  # already correct; nothing to write
 
 		cfg["attribution"] = want

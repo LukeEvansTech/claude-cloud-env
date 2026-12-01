@@ -596,3 +596,12 @@ attribution_runner() {
 	run python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['attribution']['sessionUrl'])" "$HOME/.claude/settings.json"
 	[ "$output" = "False" ]
 }
+
+@test "settings state: required rules in another order still read as present at start" {
+	attribution_runner "$BATS_TEST_TMPDIR"
+	local sf="$BATS_TEST_TMPDIR/settings-at-start"
+	CCENV_SETTINGS_STATE_FILE="$sf" CLAUDE_CODE_REMOTE_SESSION_ID=cse_one run bash "$BATS_TEST_TMPDIR/runner.sh" "$BATS_TEST_TMPDIR/block.sh"
+	python3 -c "import json,sys; p=sys.argv[1]; c=json.load(open(p)); c['autoMode']['allow'] = ['mine'] + c['autoMode']['allow'][::-1]; json.dump(c, open(p,'w'))" "$HOME/.claude/settings.json"
+	CCENV_SETTINGS_STATE_FILE="$sf" CLAUDE_CODE_REMOTE_SESSION_ID=cse_two run bash "$BATS_TEST_TMPDIR/runner.sh" "$BATS_TEST_TMPDIR/block.sh"
+	[ "$(cat "$sf")" = "cse_two at-start" ]
+}

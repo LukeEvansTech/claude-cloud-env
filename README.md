@@ -21,7 +21,7 @@ through `hooks/session-start.sh`, which runs fresh each time.
 Every environment's web-UI "Setup script" field pastes the same three lines:
 
 ```bash
-# claude-cloud-env 2026-11-30-ssh-client
+# claude-cloud-env 2026-12-01-setup-version
 curl -fsSL https://raw.githubusercontent.com/LukeEvansTech/claude-cloud-env/main/bootstrap.sh -o /tmp/ccenv-bootstrap.sh
 bash /tmp/ccenv-bootstrap.sh
 ```
@@ -30,6 +30,10 @@ bash /tmp/ccenv-bootstrap.sh
 the most restricted network access level. Bumping the version comment forces a cache
 rebuild the next time an environment starts. Update that comment in the live
 environment's Setup script field too; changing this readme does not rebuild it.
+
+Bootstrap writes the same version to `/opt/claude-cloud-env/setup-version`, and
+`loop start` prints it and adds it to the start record as `setup`. A run whose
+`setup` is older than `main` is on a snapshot that has not been rebuilt.
 
 Bootstrap seeds attribution and `autoMode` settings before Claude Code launches.
 Auto mode keeps `$defaults`, identifies Luke's home infrastructure, and allows

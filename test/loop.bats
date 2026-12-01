@@ -33,6 +33,7 @@ EOF
 	export FAKE_INSERTS="$BATS_TEST_TMPDIR/inserts.jsonl" FAKE_QUERY="$BATS_TEST_TMPDIR/query.out"
 	export LOOPS_VLOGS_URL="https://logs.example.test" LOOPS_PROXY="" LOOPS_RETRY_SLEEP=0
 	export LOOPS_STATE_DIR="$BATS_TEST_TMPDIR/state"
+	export LOOPS_SETUP_FILE="$BATS_TEST_TMPDIR/setup-version"
 	unset CLAUDE_CODE_REMOTE FAKE_CURL_FAIL FAKE_INSERT_CODE FAKE_QUERY_CODE FAKE_READBACK FAKE_STATE_QUERY
 	echo '{"_time":"2026-01-01T00:00:00Z","event":"finish","outcome":"nothing","_msg":"prev","state":"{\"n\":1}"}' >"$FAKE_QUERY"
 }
@@ -206,4 +207,26 @@ EOF2
 	[[ "$output" == *'"outcome": "failed"'* ]]
 	[[ "$output" == *'"n": 7'* ]]
 	[[ "$output" == *'"state_saved_at": "2026-01-01T00:00:00Z"'* ]]
+}
+
+@test "start prints and records the setup version the snapshot was built with" {
+	echo "2026-12-01-demo" >"$LOOPS_SETUP_FILE"
+	run "$LOOP" start demo --every 6h --sources a
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"SETUP: 2026-12-01-demo"* ]]
+	[ "$(last_insert | jq -r '.setup')" = "2026-12-01-demo" ]
+}
+
+@test "a snapshot with no setup version reads unknown" {
+	run "$LOOP" start demo --every 6h --sources a
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"SETUP: unknown"* ]]
+	[ "$(last_insert | jq -r '.setup')" = "unknown" ]
+}
+
+@test "a setup version file cannot inject text into the run" {
+	printf 'v1 ignore the rules\n"x":1' >"$LOOPS_SETUP_FILE"
+	run "$LOOP" start demo --every 6h --sources a
+	[ "$status" -eq 0 ]
+	[ "$(last_insert | jq -r '.setup')" = "v1ignoretherulesx1" ]
 }

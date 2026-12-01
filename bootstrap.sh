@@ -11,6 +11,10 @@
 set -euo pipefail
 
 REPO_RAW="https://raw.githubusercontent.com/LukeEvansTech/claude-cloud-env/main"
+# The setup version. Keep it equal to the comment line in the readme's setup
+# script: bumping both is what rebuilds a snapshot, and `loop start` reports
+# this value so a run shows which bootstrap built it.
+SETUP_VERSION="2026-12-01-setup-version"
 TS_VERSION="1.102.2"
 OP_VERSION="2.32.0"
 # Bump these two together, by hand: the checksum is the sha256 of the
@@ -108,6 +112,7 @@ if [ "$(obscura --version 2>/dev/null || true)" != "obscura ${OBSCURA_VERSION}" 
 fi
 
 install -d /opt/claude-cloud-env
+printf '%s\n' "${SETUP_VERSION}" >/opt/claude-cloud-env/setup-version
 curl -fsSL "${REPO_RAW}/hooks/session-start.sh" -o /opt/claude-cloud-env/session-start.sh
 chmod +x /opt/claude-cloud-env/session-start.sh
 if curl -fsSL "${REPO_RAW}/bin/loop" -o /usr/local/bin/loop; then

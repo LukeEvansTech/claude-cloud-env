@@ -22,6 +22,7 @@ APP="${LOOPS_APP:-loops}"
 PROXY="${LOOPS_PROXY-socks5://127.0.0.1:1055}"
 STATE_DIR="${LOOPS_STATE_DIR:-${TMPDIR:-/tmp}/loops}"
 HOOK="${LOOPS_SESSION_HOOK:-/opt/claude-cloud-env/session-start.sh}"
+SETUP_FILE="${LOOPS_SETUP_FILE:-/opt/claude-cloud-env/setup-version}"
 STATE_MAX_BYTES=4096
 LOOKBACK="${LOOPS_LOOKBACK:-28d}"
 
@@ -176,13 +177,20 @@ cmd_start() {
 		rc=4
 	fi
 
+	# Which bootstrap built this snapshot. A snapshot is reused for about a
+	# week, so a merged bootstrap change is not in a run until it reads here.
+	local setup=""
+	[ -r "$SETUP_FILE" ] && setup="$(head -c 64 "$SETUP_FILE" | tr -cd 'A-Za-z0-9._-')"
+	setup="${setup:-unknown}"
+
 	local line
 	line="$(jq -cn --arg app "$APP" --arg loop "$SLUG" --arg run "$run" --arg time "$(now)" \
 		--arg sources "$sources" --arg max "$max_age_s" --arg every "$every_s" \
-		--arg session "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" \
+		--arg session "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" --arg setup "$setup" \
 		'{app:$app, loop:$loop, event:"start", run:$run, _time:$time, sources:$sources,
-		  max_age_s:$max, every_s:$every, session:$session, summary:"start"}')"
+		  max_age_s:$max, every_s:$every, session:$session, setup:$setup, summary:"start"}')"
 	deliver "$line" "$run" start || rc=3
+	echo "SETUP: ${setup}"
 	echo "RUN ${run} started; sources to account for at finish: ${sources}"
 	return "$rc"
 }

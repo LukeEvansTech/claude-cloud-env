@@ -257,3 +257,25 @@ EOF2
 	CLAUDE_CODE_REMOTE_SESSION_ID=cse_this run "$LOOP" start demo --every 6h --sources a
 	[ "$(last_insert | jq -r '.automode_settings')" = "unknown" ]
 }
+
+@test "status lists stale loops first, retired last, and needs no slug" {
+	cat >"$FAKE_QUERY" <<'J'
+{"loop":"b-ok","outcome":"nothing","age_s":"3600","max_age_s":"7200","retired_after":"-5"}
+{"loop":"c-gone","outcome":"failed","age_s":"999999","max_age_s":"7200","retired_after":"5"}
+{"loop":"a-late","outcome":"partial","age_s":"90000","max_age_s":"","retired_after":"-5"}
+J
+	run "$LOOP" status
+	[ "$status" -eq 0 ]
+	[ "${lines[0]}" = "STALE a-late: last success 25h ago, allowed 24h; last finish partial" ]
+	[ "${lines[1]}" = "ok b-ok: last success 1h ago, allowed 2h; last finish nothing" ]
+	[[ "${lines[2]}" == "RETIRED c-gone:"* ]]
+}
+
+@test "a status query that fails or answers junk is unknown" {
+	FAKE_CURL_FAIL=1 run "$LOOP" status
+	[ "$status" -eq 4 ]
+	[[ "$output" == "STATUS: UNKNOWN"* ]]
+	echo '<html>sign in</html>' >"$FAKE_QUERY"
+	run "$LOOP" status
+	[ "$status" -eq 4 ]
+}

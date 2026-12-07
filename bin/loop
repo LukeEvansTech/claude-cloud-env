@@ -10,6 +10,7 @@
 #               [--needs-human TEXT] [--state FILE]
 #   loop last   SLUG
 #   loop retire SLUG
+#   loop status         every loop: last success against its allowance
 #
 # Env: LOOPS_VLOGS_URL (required, https://host), LOOPS_GATEWAY (IP to pin the
 # host to), LOOPS_PROXY (default socks5://127.0.0.1:1055; empty = direct),
@@ -36,7 +37,7 @@ die() {
 need() { [ $# -ge 2 ] || die "$1 needs a value"; }
 
 usage() {
-	sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 }
 
@@ -284,6 +285,43 @@ cmd_last() {
 	[ -n "$last" ] && printf '%s\n' "$last" | jq . || echo "LAST RUN: none on record in ${LOOKBACK}."
 }
 
+# Every loop's last success against its --max-age, judged as the LoopStale alert
+# judges it: only changed and nothing count, a loop with none ages from its first
+# record, and a retire newer than the last start ends it.
+cmd_status() {
+	local out
+	out="$(query "_time:${LOOKBACK} {app=\"${APP}\"}
+		| stats by (loop) max(_time) if (event:=finish outcome:in(changed,nothing)) as last_ok,
+			min(_time) as first_seen, max(_time) if (event:=retire) as retired,
+			max(_time) if (event:=start) as last_start,
+			row_max(_time, outcome) if (event:=finish) as fin,
+			row_max(_time, max_age_s) if (max_age_s:*) as cfg
+		| unpack_json from fin fields (outcome)
+		| unpack_json from cfg fields (max_age_s)
+		| math round((now() - (last_ok default first_seen)) / 1e9) as age_s,
+			(retired default 0) - (last_start default 1) as retired_after
+		| fields loop, outcome, age_s, max_age_s, retired_after")" || {
+		echo "STATUS: UNKNOWN, the query failed."
+		return 4
+	}
+	[ -n "$out" ] || {
+		echo "STATUS: no loops on record in ${LOOKBACK}."
+		return 0
+	}
+	printf '%s\n' "$out" | jq -sr '
+		def h: (tonumber / 3600 * 10 | round / 10 | tostring) + "h";
+		map(select(type == "object" and (.loop | type) == "string")
+			| (.max_age_s // "" | if . == "" then "86400" else . end) as $max
+			| .state = (if (.retired_after | tonumber) >= 0 then "RETIRED"
+				elif (.age_s | tonumber) > ($max | tonumber) then "STALE" else "ok" end)
+			| .line = "\(.state) \(.loop): last success \(.age_s | h) ago, allowed \($max | h); last finish \(.outcome // "none")")
+		| sort_by((.state as $s | ["STALE", "ok", "RETIRED"] | index($s)), .loop)
+		| .[].line' || {
+		echo "STATUS: UNKNOWN, the reply was not loop records."
+		return 4
+	}
+}
+
 cmd_retire() {
 	local run
 	run="$(date +%s)-${RANDOM}"
@@ -292,10 +330,14 @@ cmd_retire() {
 	echo "${SLUG} retired: its stale alert stops."
 }
 
-[ $# -ge 2 ] || usage
-CMD="$1" SLUG="$2"
-shift 2
-[[ "$SLUG" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || die "slug must be lowercase letters, digits and hyphens"
+if [ "${1:-}" = status ]; then
+	CMD=status SLUG=''
+else
+	[ $# -ge 2 ] || usage
+	CMD="$1" SLUG="$2"
+	shift 2
+	[[ "$SLUG" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || die "slug must be lowercase letters, digits and hyphens"
+fi
 [ -n "${LOOPS_VLOGS_URL:-}" ] || die "LOOPS_VLOGS_URL is not set"
 [[ "$LOOPS_VLOGS_URL" == https://* ]] || die "LOOPS_VLOGS_URL must start with https://"
 mkdir -p "$STATE_DIR" || die "cannot create ${STATE_DIR}"
@@ -305,5 +347,6 @@ start) cmd_start "$@" ;;
 finish) cmd_finish "$@" ;;
 last) cmd_last ;;
 retire) cmd_retire ;;
+status) cmd_status ;;
 *) usage ;;
 esac

@@ -314,7 +314,7 @@ cmd_status() {
 			| (.max_age_s // "" | if . == "" then "86400" else . end) as $max
 			| .state = (if (.retired_after | tonumber) >= 0 then "RETIRED"
 				elif (.age_s | tonumber) > ($max | tonumber) then "STALE" else "ok" end)
-			| .line = "\(.state) \(.loop): last success \(.age_s | h) ago, allowed \($max | h); last finish \(.outcome // "none")")
+			| .line = "\(.state) \(.loop): last success \(.age_s | h) ago, allowed \($max | h); last finish \(.outcome // "" | if . == "" then "none" else . end)")
 		| sort_by((.state as $s | ["STALE", "ok", "RETIRED"] | index($s)), .loop)
 		| .[].line' || {
 		echo "STATUS: UNKNOWN, the reply was not loop records."

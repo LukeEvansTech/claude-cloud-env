@@ -70,7 +70,7 @@ loop finish mail-poll --outcome nothing --covered "mail,metrics" --summary "no r
   `UNKNOWN`, never "first run".
 - `finish` reads its record back after writing it and exits 3 with `RECORD NOT DELIVERED`
   when it cannot.
-- `finish --report FILE` also writes the file (markdown, at most 100,000 bytes) as a second
+- `finish --report FILE` also writes the file (Markdown, at most 100,000 bytes) as a second
   record, `event` `report`, under the same run. A missing, empty or oversized file stops the
   finish before anything is written.
 - `loop status` (no slug) prints one line per loop: `STALE`, `ok` or `RETIRED`, its last

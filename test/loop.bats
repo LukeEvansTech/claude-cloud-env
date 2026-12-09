@@ -130,6 +130,30 @@ last_insert() { tail -n 1 "$FAKE_INSERTS"; }
 	[ "$status" -eq 2 ]
 }
 
+@test "a report is its own record, after the finish, under the same run" {
+	"$LOOP" start demo --every 6h --sources a
+	printf '## Found\n\n- one\n' >"$BATS_TEST_TMPDIR/report.md"
+	run "$LOOP" finish demo --outcome nothing --covered a --summary ok --report "$BATS_TEST_TMPDIR/report.md"
+	[ "$status" -eq 0 ]
+	[ "$(tail -n 2 "$FAKE_INSERTS" | head -n 1 | jq -r .event)" = finish ]
+	[ "$(last_insert | jq -r .event)" = report ]
+	[ "$(last_insert | jq -r .report)" = "$(cat "$BATS_TEST_TMPDIR/report.md")" ]
+	[ "$(last_insert | jq -r .run)" = "$(tail -n 2 "$FAKE_INSERTS" | head -n 1 | jq -r .run)" ]
+}
+
+@test "an empty, missing or oversized report stops the finish before anything is written" {
+	"$LOOP" start demo --every 6h --sources a
+	local before
+	before="$(wc -l <"$FAKE_INSERTS")"
+	: >"$BATS_TEST_TMPDIR/empty.md"
+	head -c 100001 /dev/zero | tr '\0' x >"$BATS_TEST_TMPDIR/big.md"
+	for f in empty.md big.md missing.md; do
+		run "$LOOP" finish demo --outcome nothing --covered a --summary ok --report "$BATS_TEST_TMPDIR/$f"
+		[ "$status" -eq 2 ]
+	done
+	[ "$(wc -l <"$FAKE_INSERTS")" = "$before" ]
+}
+
 @test "rejects a bad slug, a bad outcome and a missing server" {
 	run "$LOOP" start "Bad Slug" --every 1h --sources a
 	[ "$status" -eq 2 ]

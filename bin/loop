@@ -7,7 +7,7 @@
 #   loop start  SLUG --every 6h --sources "a,b" [--max-age 13h]
 #   loop finish SLUG --outcome changed|nothing|partial|failed --summary TEXT
 #               [--covered "a,b"] [--blocked "c: reason; d: reason"]
-#               [--needs-human TEXT] [--state FILE]
+#               [--needs-human TEXT] [--state FILE] [--report FILE]
 #   loop last   SLUG
 #   loop retire SLUG
 #   loop status         every loop: last success against its allowance
@@ -26,6 +26,8 @@ HOOK="${LOOPS_SESSION_HOOK:-/opt/claude-cloud-env/session-start.sh}"
 SETUP_FILE="${LOOPS_SETUP_FILE:-/opt/claude-cloud-env/setup-version}"
 SETTINGS_STATE_FILE="${LOOPS_SETTINGS_STATE_FILE:-/opt/claude-cloud-env/settings-at-start}"
 STATE_MAX_BYTES=4096
+# The log server stores a line of about 220 KB whole and drops larger ones silently.
+REPORT_MAX_BYTES=100000
 LOOKBACK="${LOOPS_LOOKBACK:-28d}"
 
 die() {
@@ -207,7 +209,7 @@ cmd_start() {
 }
 
 cmd_finish() {
-	local outcome='' covered='' blocked='' summary='' needs='' state_file=''
+	local outcome='' covered='' blocked='' summary='' needs='' state_file='' report_file=''
 	while [ $# -gt 0 ]; do
 		case "$1" in
 		--outcome) need "$@" && outcome="$2" && shift 2 ;;
@@ -216,6 +218,7 @@ cmd_finish() {
 		--summary) need "$@" && summary="$2" && shift 2 ;;
 		--needs-human) need "$@" && needs="$2" && shift 2 ;;
 		--state) need "$@" && state_file="$2" && shift 2 ;;
+		--report) need "$@" && report_file="$2" && shift 2 ;;
 		*) die "finish: unknown argument $1" ;;
 		esac
 	done
@@ -230,6 +233,13 @@ cmd_finish() {
 		local state_bytes
 		state_bytes="$(printf '%s' "$state" | wc -c | tr -d ' ')"
 		[ "$state_bytes" -le "$STATE_MAX_BYTES" ] || die "finish: state is ${state_bytes} bytes, limit ${STATE_MAX_BYTES}"
+	fi
+
+	if [ -n "$report_file" ]; then
+		[ -s "$report_file" ] || die "finish: no report in $report_file"
+		local report_bytes
+		report_bytes="$(wc -c <"$report_file" | tr -d ' ')"
+		[ "$report_bytes" -le "$REPORT_MAX_BYTES" ] || die "finish: report is ${report_bytes} bytes, limit ${REPORT_MAX_BYTES}"
 	fi
 
 	local note='' run started sources max_age_s
@@ -272,6 +282,13 @@ cmd_finish() {
 		 | with_entries(select(.value != ""))')"
 	deliver "$line" "$run" finish || rc=3
 	echo "RUN ${run} recorded as ${outcome}${note:+ (${note})}${unacc:+; unaccounted: ${unacc}}"
+	# Its own record, so a lost report never costs the run its finish.
+	if [ "$rc" = 0 ] && [ -n "$report_file" ]; then
+		line="$(jq -cn --arg app "$APP" --arg loop "$SLUG" --arg run "$run" --arg time "$(now)" \
+			--rawfile report "$report_file" \
+			'{app:$app, loop:$loop, event:"report", run:$run, _time:$time, summary:"report", report:$report}')"
+		deliver "$line" "$run" report || rc=3
+	fi
 	[ "$rc" = 0 ] && rm -f "$sf"
 	return "$rc"
 }

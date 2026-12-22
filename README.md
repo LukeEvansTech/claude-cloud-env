@@ -80,7 +80,8 @@ loop finish mail-poll --outcome nothing --covered "mail,metrics" --summary "no r
   repository source, or several).
 
 Configuration is by environment variable, so the script holds no hostname: `LOOPS_VLOGS_URL`
-(required), `LOOPS_GATEWAY` (address to pin that host to) and `LOOPS_PROXY`. An environment
+(required), `LOOPS_GATEWAY` (address to pin that host to), `LOOPS_PROXY` and `LOOPS_HEADER_CMD`
+(a script that prints one request header, for a server behind a sign-in). An environment
 whose Tailscale OAuth client mints a tag other than `tag:claude-cloud` names it in
 `CCENV_TS_TAG`. Tests: `bats test/`.
 

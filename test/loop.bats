@@ -8,10 +8,8 @@ setup() {
 	cat >"$BATS_TEST_TMPDIR/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 [ "${FAKE_CURL_FAIL:-}" = 1 ] && exit 6
-if [ -n "${FAKE_HEADERS:-}" ]; then
-	printf '%s\n' "$*" >>"$FAKE_HEADERS.args"
-	for a in "$@"; do case "$a" in @/dev/fd/*) cat "${a#@}" >>"$FAKE_HEADERS" ;; esac done
-fi
+printf '%s\n' "$*" >>"$FAKE_HEADERS.args"
+for a in "$@"; do case "$a" in @/dev/fd/*) cat "${a#@}" >>"$FAKE_HEADERS" ;; esac done
 case "$*" in
 */insert/jsonline*)
 	cat >>"$FAKE_INSERTS"
@@ -35,6 +33,7 @@ EOF
 	chmod +x "$BATS_TEST_TMPDIR/bin/curl"
 	export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
 	export FAKE_INSERTS="$BATS_TEST_TMPDIR/inserts.jsonl" FAKE_QUERY="$BATS_TEST_TMPDIR/query.out"
+	export FAKE_HEADERS="$BATS_TEST_TMPDIR/headers"
 	export LOOPS_VLOGS_URL="https://logs.example.test" LOOPS_PROXY="" LOOPS_RETRY_SLEEP=0
 	export LOOPS_STATE_DIR="$BATS_TEST_TMPDIR/state"
 	export LOOPS_SETUP_FILE="$BATS_TEST_TMPDIR/setup-version"
@@ -309,7 +308,6 @@ J
 }
 
 @test "a header command's output is sent as a header, never as an argument" {
-	export FAKE_HEADERS="$BATS_TEST_TMPDIR/headers"
 	printf 'echo "Authorization: Bearer example"\n' >"$BATS_TEST_TMPDIR/header.sh"
 	LOOPS_HEADER_CMD="$BATS_TEST_TMPDIR/header.sh" run "$LOOP" start demo --every 6h --sources a
 	[ "$status" -eq 0 ]
@@ -320,7 +318,6 @@ J
 }
 
 @test "a header command that fails leaves the request without one" {
-	export FAKE_HEADERS="$BATS_TEST_TMPDIR/headers"
 	printf 'echo "Authorization: half"\nexit 1\n' >"$BATS_TEST_TMPDIR/header.sh"
 	LOOPS_HEADER_CMD="$BATS_TEST_TMPDIR/header.sh" run "$LOOP" last demo
 	[ "$status" -eq 0 ]

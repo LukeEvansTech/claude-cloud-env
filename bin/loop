@@ -14,6 +14,8 @@
 #
 # Env: LOOPS_VLOGS_URL (required, https://host), LOOPS_GATEWAY (IP to pin the
 # host to), LOOPS_PROXY (default socks5://127.0.0.1:1055; empty = direct),
+# LOOPS_HEADER_CMD (a script that prints one request header, for a server
+# behind a sign-in; it keeps its own cache, as it runs for every request),
 # LOOPS_APP (stream label, default loops), LOOPS_LOOKBACK (default 28d, the
 # server's retention), LOOPS_STATE_DIR.
 # Exit: 0 ok, 2 usage, 3 record not delivered, 4 last run unknown.
@@ -68,16 +70,21 @@ blocked_names() {
 }
 
 home_curl() {
-	local host="${LOOPS_VLOGS_URL#https://}" port=443
+	local host="${LOOPS_VLOGS_URL#https://}" port=443 header=''
 	host="${host%%/*}"
 	case "$host" in *:*) port="${host##*:}" host="${host%:*}" ;; esac
 	local args=(-sS --connect-timeout 10 --max-time 30 --proxy "$PROXY")
 	[ -n "${LOOPS_GATEWAY:-}" ] && args+=(--resolve "${host}:${port}:${LOOPS_GATEWAY}")
+	if [ -n "${LOOPS_HEADER_CMD:-}" ]; then
+		header="$(bash "$LOOPS_HEADER_CMD" </dev/null)" || header=''
+		# Names the request in the server's log, so one sent without a header can be found.
+		args+=(-A "loop-record ${header:+with-token}")
+	fi
 	# The sandbox presets proxy variables whose no_proxy covers 10/8; with
 	# them set curl dials a routed address direct and is refused.
 	no_proxy='' NO_PROXY='' http_proxy='' https_proxy='' HTTP_PROXY='' HTTPS_PROXY='' \
 		all_proxy='' ALL_PROXY='' \
-		curl "${args[@]}" "$@"
+		curl "${args[@]}" -H @<(printf '%s\n' "$header") "$@"
 }
 
 # Prints matching records as JSON lines. Fails on a transport or HTTP error,

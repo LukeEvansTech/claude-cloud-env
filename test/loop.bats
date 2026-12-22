@@ -8,6 +8,8 @@ setup() {
 	cat >"$BATS_TEST_TMPDIR/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 [ "${FAKE_CURL_FAIL:-}" = 1 ] && exit 6
+printf '%s\n' "$*" >>"$FAKE_HEADERS.args"
+for a in "$@"; do case "$a" in @/dev/fd/*) cat "${a#@}" >>"$FAKE_HEADERS" ;; esac done
 case "$*" in
 */insert/jsonline*)
 	cat >>"$FAKE_INSERTS"
@@ -31,6 +33,7 @@ EOF
 	chmod +x "$BATS_TEST_TMPDIR/bin/curl"
 	export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
 	export FAKE_INSERTS="$BATS_TEST_TMPDIR/inserts.jsonl" FAKE_QUERY="$BATS_TEST_TMPDIR/query.out"
+	export FAKE_HEADERS="$BATS_TEST_TMPDIR/headers"
 	export LOOPS_VLOGS_URL="https://logs.example.test" LOOPS_PROXY="" LOOPS_RETRY_SLEEP=0
 	export LOOPS_STATE_DIR="$BATS_TEST_TMPDIR/state"
 	export LOOPS_SETUP_FILE="$BATS_TEST_TMPDIR/setup-version"
@@ -302,4 +305,22 @@ J
 	echo '<html>sign in</html>' >"$FAKE_QUERY"
 	run "$LOOP" status
 	[ "$status" -eq 4 ]
+}
+
+@test "a header command's output is sent as a header, never as an argument" {
+	printf 'echo "Authorization: Bearer example"\n' >"$BATS_TEST_TMPDIR/header.sh"
+	LOOPS_HEADER_CMD="$BATS_TEST_TMPDIR/header.sh" run "$LOOP" start demo --every 6h --sources a
+	[ "$status" -eq 0 ]
+	grep -qx 'Authorization: Bearer example' "$FAKE_HEADERS"
+	grep -q 'with-token' "$FAKE_HEADERS.args"
+	[ "$(grep -c 'Bearer' "$FAKE_HEADERS.args")" -eq 0 ]
+	[ "$(last_insert | jq -r .event)" = "start" ]
+}
+
+@test "a header command that fails leaves the request without one" {
+	printf 'echo "Authorization: half"\nexit 1\n' >"$BATS_TEST_TMPDIR/header.sh"
+	LOOPS_HEADER_CMD="$BATS_TEST_TMPDIR/header.sh" run "$LOOP" last demo
+	[ "$status" -eq 0 ]
+	[ "$(grep -c 'half' "$FAKE_HEADERS")" -eq 0 ]
+	[ "$(grep -c 'with-token' "$FAKE_HEADERS.args")" -eq 0 ]
 }

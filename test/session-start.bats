@@ -41,12 +41,12 @@ setup() {
 	[[ "$output" == *"Profile: none"* ]]
 }
 
-@test "detects talos profile from talos/talconfig.yaml marker" {
+@test "detects talos profile from talos/talenv.yaml marker" {
 	local script="${BATS_TEST_DIRNAME}/../hooks/session-start.sh"
 	unset CLAUDE_ENV_PROFILE OP_SERVICE_ACCOUNT_TOKEN INTERNAL_DOMAIN_RE
 	cd "$BATS_TEST_TMPDIR"
 	mkdir -p talos
-	: >talos/talconfig.yaml
+	: >talos/talenv.yaml
 	PATH="/usr/bin:/bin" CLAUDE_CODE_REMOTE=true CCENV_SKIP_INSTALL=1 run bash "$script"
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"Profile: talos"* ]]
@@ -62,7 +62,7 @@ setup() {
 	unset CLAUDE_ENV_PROFILE OP_SERVICE_ACCOUNT_TOKEN INTERNAL_DOMAIN_RE
 	cd "$BATS_TEST_TMPDIR"
 	mkdir -p talos
-	: >talos/talconfig.yaml
+	: >talos/talenv.yaml
 	PATH="/usr/bin:/bin" CLAUDE_CODE_REMOTE=true CCENV_SKIP_INSTALL=1 run bash "$script"
 	[ "$status" -eq 0 ]
 	[ -f .mise.local.toml ]
@@ -80,7 +80,7 @@ setup() {
 	unset CLAUDE_ENV_PROFILE OP_SERVICE_ACCOUNT_TOKEN INTERNAL_DOMAIN_RE
 	cd "$BATS_TEST_TMPDIR"
 	mkdir -p talos
-	: >talos/talconfig.yaml
+	: >talos/talenv.yaml
 	PATH="/usr/bin:/bin" CLAUDE_CODE_REMOTE=true CCENV_SKIP_INSTALL=1 run bash "$script"
 	[ "$status" -eq 0 ]
 	if grep -Eq '(cosign|slsa|minisign|attestations)[[:space:]]*=[[:space:]]*false' .mise.local.toml; then
@@ -99,7 +99,7 @@ setup() {
 	unset CLAUDE_ENV_PROFILE OP_SERVICE_ACCOUNT_TOKEN INTERNAL_DOMAIN_RE
 	cd "$BATS_TEST_TMPDIR"
 	mkdir -p talos
-	: >talos/talconfig.yaml
+	: >talos/talenv.yaml
 	: >mise.lock
 	PATH="/usr/bin:/bin" CLAUDE_CODE_REMOTE=true CCENV_SKIP_INSTALL=1 run bash "$script"
 	[ "$status" -eq 0 ]
@@ -115,7 +115,7 @@ setup() {
 	unset CLAUDE_ENV_PROFILE OP_SERVICE_ACCOUNT_TOKEN INTERNAL_DOMAIN_RE
 	cd "$BATS_TEST_TMPDIR"
 	mkdir -p talos
-	: >talos/talconfig.yaml
+	: >talos/talenv.yaml
 	PATH="/usr/bin:/bin" CLAUDE_CODE_REMOTE=true CCENV_SKIP_INSTALL=1 run bash "$script"
 	[ "$status" -eq 0 ]
 	if grep -q 'locked = true' .mise.local.toml; then
@@ -294,7 +294,7 @@ _call_ccenv_gh_token_ok() {
 	unset CLAUDE_ENV_PROFILE OP_SERVICE_ACCOUNT_TOKEN INTERNAL_DOMAIN_RE
 	cd "$BATS_TEST_TMPDIR"
 	mkdir -p talos
-	: >talos/talconfig.yaml
+	: >talos/talenv.yaml
 	: >mise.lock
 	# Exactly what the previous hook version wrote.
 	printf '[env]\nGITHUB_TOKEN = ""\nGH_TOKEN = ""\n\n[settings]\naqua.cosign = false\naqua.slsa = false\ngithub.slsa = false\n' >.mise.local.toml
@@ -333,14 +333,8 @@ _call_ccenv_gh_token_ok() {
 
 @test "gen-config resolves tool paths through mise which, not shims" {
 	local script="${BATS_TEST_DIRNAME}/../hooks/session-start.sh"
-	grep -q 'ccenv_mise_bin talhelper' "$script"
+	grep -q 'ccenv_mise_bin yq' "$script"
 	grep -q 'ccenv_mise_bin talosctl' "$script"
-	# talhelper is baked into the snapshot; installing it needs a release
-	# listing, which the sandbox 403s.
-	if grep -q 'mise install.*talhelper' "$script"; then
-		echo "hook tries to install talhelper; it is snapshot-baked and its release listing is 403 here" >&2
-		return 1
-	fi
 }
 
 # Invoking talosctl at an absolute path is what stops mise re-resolving the
@@ -359,41 +353,70 @@ _call_ccenv_gh_token_ok() {
 	grep -q 'KUBECONFIG="${PWD}/kubeconfig"' <<<"$code"
 }
 
-# talconfig gained a second required variable on 2026-09-03
-# (talos-cluster#4891): the etcd encryption key. It is referenced from a patch
-# rather than from talconfig.yaml, so it does not show up when you grep the
-# config file for what it needs -- the routine run of 2026-09-05 did that and
-# concluded it was unused. The hook must read it out of the talsecret document
-# it already holds, and export it BEFORE genconfig: exporting it afterwards is
-# inert, and omitting it fails every run with "variable ${TALOS_SECRETBOX_SECRET}
-# not set".
-@test "gen-config derives TALOS_SECRETBOX_SECRET from the talsecret document" {
-	local script="${BATS_TEST_DIRNAME}/../hooks/session-start.sh"
-	local code export_line genconfig_line
-	code="$(grep -v '^[[:space:]]*#' "$script")"
-	grep -q 'secrets.secretboxencryptionsecret' <<<"$code"
-	grep -q 'export TALOS_SECRETBOX_SECRET' <<<"$code"
-	# The key lives inside the document already fetched for genconfig; it has
-	# no 1Password item of its own, so a standalone read cannot find it.
-	if grep -qi 'op read.*secretbox' <<<"$code"; then
-		echo "hook reads a standalone 1Password item; the key is a field inside the talsecret document" >&2
-		return 1
-	fi
-	export_line="$(grep -n 'export TALOS_SECRETBOX_SECRET' <<<"$code" | head -1 | cut -d: -f1)"
-	genconfig_line="$(grep -n 'genconfig' <<<"$code" | head -1 | cut -d: -f1)"
-	if [ "$export_line" -ge "$genconfig_line" ]; then
-		echo "TALOS_SECRETBOX_SECRET is exported at line $export_line but genconfig runs at $genconfig_line -- too late to be read" >&2
-		return 1
-	fi
+# Runs the talos block for real against stubbed tools. $1 is the talosctl
+# subcommand that must fail, if any.
+_run_talos_block() {
+	local script="${BATS_TEST_DIRNAME}/../hooks/session-start.sh" b="$BATS_TEST_TMPDIR/stubs"
+	unset CLAUDE_ENV_PROFILE INTERNAL_DOMAIN_RE CLAUDE_ENV_FILE
+	cd "$BATS_TEST_TMPDIR" || return 1
+	mkdir -p "$b" talos/nodes/controlplane talos/clusterconfig
+	: >talos/talenv.yaml
+	echo 192.0.2.1 >talos/nodes/controlplane/a.yaml
+	echo 192.0.2.2 >talos/nodes/controlplane/b.yaml
+	cat >"$b/yq" <<-'STUB'
+		#!/bin/sh
+		case "$*" in *LinkConfig*addresses*) ;; *) exit 1 ;; esac
+		shift 3
+		cat "$@"
+	STUB
+	cat >"$b/mise" <<-'STUB'
+		#!/bin/sh
+		[ "$1" = which ] && command -v "$2"
+		exit 0
+	STUB
+	cat >"$b/op" <<-'STUB'
+		#!/bin/sh
+		[ "$1" = document ] && echo stub-bundle
+		exit 0
+	STUB
+	cat >"$b/talosctl" <<-STUB
+		#!/bin/sh
+		echo "\$*" >>calls
+		[ "\$1" = gen ] && cat >bundle-seen
+		case " \$* " in *" ${1:-none} "*) exit 1 ;; esac
+		while [ \$# -gt 0 ]; do [ "\$1" = --output ] && echo generated >"\$2"; shift; done
+		exit 0
+	STUB
+	chmod +x "$b"/*
+	touch -t 202001010000 talos/clusterconfig/talosconfig
+	echo 1 >uptime
+	PATH="$b:/usr/bin:/bin" HOME="$BATS_TEST_TMPDIR" OP_SERVICE_ACCOUNT_TOKEN=stub CCENV_UPTIME_FILE="$PWD/uptime" \
+		CLAUDE_CODE_REMOTE=true CCENV_UPDATED=1 CCENV_SKIP_INSTALL=1 bash "$script"
 }
 
-# Both secrets are process-wide once exported, and everything after this block
-# (tailnet, attribution, whatever comes next) inherits them for no reason.
-@test "gen-config secrets do not outlive the genconfig call" {
-	local script="${BATS_TEST_DIRNAME}/../hooks/session-start.sh"
-	local code
-	code="$(grep -v '^[[:space:]]*#' "$script")"
-	grep -q 'unset TALOS_LUKS_FALLBACK TALOS_SECRETBOX_SECRET' <<<"$code"
+@test "gen-config writes a private talosconfig from the node files" {
+	run _run_talos_block
+	[ "$status" -eq 0 ]
+	cd "$BATS_TEST_TMPDIR"
+	[[ "$output" == *"talosconfig generated from 1Password talsecret"* ]]
+	grep -q '^gen config kubernetes https://192.0.2.1:6443 --with-secrets /dev/stdin --output-types talosconfig .*--force$' calls
+	grep -q 'config endpoint 192.0.2.1 192.0.2.2$' calls
+	grep -q 'config node 192.0.2.1 192.0.2.2$' calls
+	grep -q '^kubeconfig .*--nodes 192.0.2.1' calls
+	[ "$(cat bundle-seen)" = stub-bundle ]
+	[ "$(cat talos/clusterconfig/talosconfig)" = generated ]
+	[ "$(find talos/clusterconfig -type f -perm 600)" = talos/clusterconfig/talosconfig ]
+}
+
+@test "a failed gen-config leaves the older talosconfig alone" {
+	local step
+	for step in gen endpoint node; do
+		run _run_talos_block "$step"
+		[ "$status" -eq 0 ]
+		[[ "$output" == *"STILL IN PLACE"* ]]
+		[ ! -s "$BATS_TEST_TMPDIR/talos/clusterconfig/talosconfig" ]
+		[ "$(find "$BATS_TEST_TMPDIR/talos/clusterconfig" -type f | wc -l)" -eq 1 ]
+	done
 }
 
 # ccenv_predates_boot — the guard that tells a talosconfig this session

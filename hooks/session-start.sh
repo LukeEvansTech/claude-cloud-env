@@ -420,9 +420,9 @@ fi
 PROFILE="${CLAUDE_ENV_PROFILE:-}"
 if [ -n "$PROFILE" ]; then
 	PROFILE_LINE="Profile: ${PROFILE} (override via CLAUDE_ENV_PROFILE)"
-elif [ -f talos/talconfig.yaml ]; then
+elif [ -f talos/talenv.yaml ]; then
 	PROFILE="talos"
-	PROFILE_LINE="Profile: talos (auto-detected from talos/talconfig.yaml)"
+	PROFILE_LINE="Profile: talos (auto-detected from talos/talenv.yaml)"
 elif [ -f .env.cloud ]; then
 	PROFILE="opentofu"
 	PROFILE_LINE="Profile: opentofu (auto-detected from .env.cloud)"
@@ -497,14 +497,13 @@ talos)
 	# So: install only the pinned tools this profile needs, resolve each
 	# binary to an absolute path once, and invoke those paths directly. No
 	# shim and no `mise exec` at run time, either of which can re-enter
-	# manifest resolution. talhelper is deliberately NOT installed — it is
-	# baked into the environment snapshot already.
+	# manifest resolution.
 	#
-	# This inlines what `just talos gen-config` does (op fetch, LUKS fallback,
-	# talhelper genconfig). That is a deliberate coupling to talos-cluster's
-	# recipe: going through `just` would drag in `just` itself plus `gum` for
-	# its logging, and `gum` is one of the "latest"-pinned tools that cannot
-	# be installed here at all.
+	# This inlines what talos-cluster's `just talos gen-talosconfig` does: going
+	# through `just` would drag in `just` itself plus `gum` for its logging, and
+	# `gum` is one of the "latest"-pinned tools that cannot be installed here at
+	# all. Only the client config is generated; a session that needs a machine
+	# config renders it with that repository's own recipe.
 	ccenv_mise_bin() {
 		# shellcheck disable=SC2086 # intentional word-split env-assignment list
 		env $CCENV_MISE_ENV_PREFIX mise which "$1" 2>/dev/null
@@ -520,7 +519,7 @@ talos)
 	# skips gen-config entirely, which also skips the kubeconfig fetch nested
 	# inside it. Observed on 2026-09-06 and 2026-09-07: both runs found the
 	# SAME file, mtime 2026-09-05 06:01, and neither exercised gen-config at
-	# all — so the TALOS_SECRETBOX_SECRET fix shipped on 09-06 sat unproven for
+	# all — so a fix shipped on 09-06 sat unproven for
 	# two days while the hook reported success.
 	#
 	# Regenerate OVER a foreign config rather than deleting it first: if
@@ -534,61 +533,41 @@ talos)
 	if [ -n "${OP_SERVICE_ACCOUNT_TOKEN:-}" ] && { [ ! -f talos/clusterconfig/talosconfig ] || [ -n "$CCENV_STALE_TALOSCONFIG" ]; }; then
 		# shellcheck disable=SC2086 # CCENV_MISE_ENV_PREFIX is an intentional word-split env-assignment list consumed by `env`.
 		env $CCENV_MISE_ENV_PREFIX mise install -y aqua:siderolabs/talos aqua:mikefarah/yq >/dev/null 2>&1 || true
-		CCENV_TALHELPER="$(ccenv_mise_bin talhelper)"
 		CCENV_YQ="$(ccenv_mise_bin yq)"
 		CCENV_TALOSCTL="$(ccenv_mise_bin talosctl)"
 		CCENV_GENCONFIG=""
-		if [ -n "$CCENV_TALHELPER" ] && [ -x "$CCENV_TALHELPER" ]; then
-			CCENV_TALSECRET="$(mktemp)"
-			if op document get talsecret --vault Talos >"$CCENV_TALSECRET" 2>/dev/null &&
-				[ -s "$CCENV_TALSECRET" ] &&
-				TALOS_LUKS_FALLBACK="$(op read 'op://Talos/talos-luks-fallback/password' 2>/dev/null)" &&
-				[ -n "$TALOS_LUKS_FALLBACK" ]; then
-				export TALOS_LUKS_FALLBACK
-				# talconfig interpolates a SECOND secret, and it is not a 1Password
-				# item of its own: the etcd encryption key lives INSIDE the talsecret
-				# document already fetched above, which is where talos-cluster's own
-				# recipe reads it from (talos/mod.just:
-				# `.secrets.secretboxencryptionsecret`).
-				#
-				# It arrived with talos-cluster#4891 on 2026-09-03 and broke every
-				# gen-config from the next morning on: `failed to generate talos
-				# config: variable ${TALOS_SECRETBOX_SECRET} not set`. It is easy to
-				# miss because talconfig.yaml does not mention it — the reference is in
-				# a patch (talos/patches/controller/etcd-encryption.yaml), so grepping
-				# the config file for required variables finds nothing. The routine run
-				# of 2026-09-05 did exactly that and concluded the variable was unused.
-				#
-				# Derived, not required: an absent key logs and still attempts
-				# genconfig, so this does not break if talconfig stops interpolating it.
-				TALOS_SECRETBOX_SECRET=""
-				if [ -n "$CCENV_YQ" ] && [ -x "$CCENV_YQ" ]; then
-					TALOS_SECRETBOX_SECRET="$("$CCENV_YQ" -r '.secrets.secretboxencryptionsecret' "$CCENV_TALSECRET" 2>/dev/null || true)"
-				fi
-				if [ -n "$TALOS_SECRETBOX_SECRET" ] && [ "$TALOS_SECRETBOX_SECRET" != "null" ]; then
-					export TALOS_SECRETBOX_SECRET
-				else
-					TALOS_SECRETBOX_SECRET=""
-					log "Talos: no secretboxencryptionsecret in the talsecret document (or yq unavailable) — gen-config will fail if talconfig still interpolates TALOS_SECRETBOX_SECRET."
-				fi
-				if "$CCENV_TALHELPER" genconfig \
-					--config-file talos/talconfig.yaml \
-					--secret-file "$CCENV_TALSECRET" \
-					--out-dir talos/clusterconfig; then
-					CCENV_GENCONFIG=1
-				fi
-				unset TALOS_LUKS_FALLBACK TALOS_SECRETBOX_SECRET
+		CCENV_NODE_IPS=()
+		if [ -n "$CCENV_YQ" ]; then
+			while IFS= read -r CCENV_IP; do
+				[ -n "$CCENV_IP" ] && CCENV_NODE_IPS+=("$CCENV_IP")
+			done < <("$CCENV_YQ" -r -N 'select(.kind == "LinkConfig") | .addresses[0].address | sub("/.*", "")' talos/nodes/controlplane/*.yaml 2>/dev/null)
+		fi
+		if [ -n "$CCENV_TALOSCTL" ] && [ "${#CCENV_NODE_IPS[@]}" -gt 0 ]; then
+			# Built in a private temporary file and moved into place, so a failure at
+			# any step leaves an older working config as it was. The secrets document
+			# only passes through a pipe, never the disk.
+			mkdir -p talos/clusterconfig
+			CCENV_TALOSCONFIG="$(mktemp talos/clusterconfig/.talosconfig.XXXXXX)"
+			if CCENV_TALSECRET="$(op document get talsecret --vault Talos 2>/dev/null)" &&
+				[ -n "$CCENV_TALSECRET" ] &&
+				"$CCENV_TALOSCTL" gen config kubernetes "https://${CCENV_NODE_IPS[0]}:6443" \
+					--with-secrets /dev/stdin --output-types talosconfig \
+					--output "$CCENV_TALOSCONFIG" --force <<<"$CCENV_TALSECRET" >/dev/null 2>&1 &&
+				"$CCENV_TALOSCTL" --talosconfig "$CCENV_TALOSCONFIG" config endpoint "${CCENV_NODE_IPS[@]}" &&
+				"$CCENV_TALOSCTL" --talosconfig "$CCENV_TALOSCONFIG" config node "${CCENV_NODE_IPS[@]}" &&
+				chmod 600 "$CCENV_TALOSCONFIG" &&
+				mv -f "$CCENV_TALOSCONFIG" talos/clusterconfig/talosconfig; then
+				CCENV_GENCONFIG=1
+				# Full machine configs that an older version of this hook rendered.
+				rm -f talos/clusterconfig/kubernetes-*.yaml
 			fi
-			rm -f "$CCENV_TALSECRET"
-			unset CCENV_TALSECRET
+			rm -f "$CCENV_TALOSCONFIG"
+			unset CCENV_TALSECRET CCENV_TALOSCONFIG
 		fi
 		if [ -n "$CCENV_GENCONFIG" ]; then
 			log "Talos: talosconfig generated from 1Password talsecret."
-			CP_NODE=""
-			if [ -n "$CCENV_YQ" ] && [ -x "$CCENV_YQ" ]; then
-				CP_NODE="$("$CCENV_YQ" -r '[.nodes[] | select(.controlPlane == true)][0].ipAddress' talos/talconfig.yaml 2>/dev/null || true)"
-			fi
-			if [ -n "$CP_NODE" ] && [ "$CP_NODE" != "null" ] && [ -n "$CCENV_TALOSCTL" ]; then
+			CP_NODE="${CCENV_NODE_IPS[0]}"
+			if [ -n "$CP_NODE" ]; then
 				# Phase 0 verdict (Task 2): talosctl's gRPC client honours only
 				# HTTPS_PROXY, not ALL_PROXY/SOCKS (SOCKS times out). Also clear
 				# no_proxy/NO_PROXY — see the tailnet-join comment above. The
@@ -612,17 +591,17 @@ talos)
 				else
 					log "Talos: kubeconfig fetch FAILED — run manually: talosctl kubeconfig --nodes ${CP_NODE} --force"
 				fi
-			elif [ -z "$CCENV_TALOSCTL" ]; then
-				log "Talos: kubeconfig SKIPPED — talosctl did not install (aqua:siderolabs/talos); talosconfig is still usable once talosctl is available."
 			fi
 		else
 			# Attribute the failure to the thing that actually failed. Live
 			# evidence has twice shown this message blaming the wrong
 			# component, so each branch names a distinct, checkable cause.
-			if [ -z "$CCENV_TALHELPER" ]; then
-				log "Talos: gen-config FAILED — talhelper is not available in this environment (it is normally baked into the snapshot); nothing to do with op or the GitHub token."
+			if [ -z "$CCENV_TALOSCTL" ] || [ -z "$CCENV_YQ" ]; then
+				log "Talos: gen-config FAILED — talosctl or yq did not install (aqua:siderolabs/talos, aqua:mikefarah/yq); nothing to do with op or the GitHub token."
+			elif [ "${#CCENV_NODE_IPS[@]}" -eq 0 ]; then
+				log "Talos: gen-config FAILED — no node address found in talos/nodes/controlplane/; the repository layout has changed."
 			elif op whoami >/dev/null 2>&1; then
-				log "Talos: gen-config FAILED — talhelper ran and op is reachable and authorised, so this is talhelper/talconfig, not a credential or toolchain problem."
+				log "Talos: gen-config FAILED — op is reachable and authorised, so talosctl rejected the talsecret document, or it could not be read."
 			else
 				log "Talos: gen-config FAILED — op is unreachable or unauthorised; check OP_SERVICE_ACCOUNT_TOKEN and op connectivity."
 			fi
@@ -633,7 +612,7 @@ talos)
 				log "Talos: the snapshot's older talosconfig is STILL IN PLACE and was not replaced. It may work, but it is not this session's; treat cluster access as unverified until gen-config succeeds."
 			fi
 		fi
-		unset CCENV_TALHELPER CCENV_YQ CCENV_TALOSCTL CCENV_GENCONFIG CCENV_STALE_TALOSCONFIG
+		unset CCENV_NODE_IPS CCENV_IP CCENV_YQ CCENV_TALOSCTL CCENV_GENCONFIG CCENV_STALE_TALOSCONFIG
 	fi
 	;;
 opentofu)

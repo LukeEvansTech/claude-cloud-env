@@ -353,31 +353,70 @@ _call_ccenv_gh_token_ok() {
 	grep -q 'KUBECONFIG="${PWD}/kubeconfig"' <<<"$code"
 }
 
-# Runs the talos block for real against stubbed tools: the node addresses come
-# from the node files, the secrets document is read once, and it is gone after.
-@test "gen-config writes a private talosconfig from the node files" {
+# Runs the talos block for real against stubbed tools. $1 is the talosctl
+# subcommand that must fail, if any.
+_run_talos_block() {
 	local script="${BATS_TEST_DIRNAME}/../hooks/session-start.sh" b="$BATS_TEST_TMPDIR/stubs"
 	unset CLAUDE_ENV_PROFILE INTERNAL_DOMAIN_RE CLAUDE_ENV_FILE
-	cd "$BATS_TEST_TMPDIR"
-	mkdir -p "$b" tmp talos/nodes/controlplane
+	cd "$BATS_TEST_TMPDIR" || return 1
+	mkdir -p "$b" talos/nodes/controlplane talos/clusterconfig
 	: >talos/talenv.yaml
-	: >talos/nodes/controlplane/a.yaml
-	printf '#!/bin/sh\necho 192.0.2.1\necho 192.0.2.2\n' >"$b/yq"
-	printf '#!/bin/sh\n[ "$1" = which ] && command -v "$2"\nexit 0\n' >"$b/mise"
-	printf '#!/bin/sh\n[ "$1" = document ] && echo stub-bundle\nexit 0\n' >"$b/op"
-	# shellcheck disable=SC2016 # the stub expands these, not this test
-	printf '#!/bin/sh\necho "$*" >>calls\n[ "$1" = gen ] && : >talos/clusterconfig/talosconfig\nexit 0\n' >"$b/talosctl"
+	echo 192.0.2.1 >talos/nodes/controlplane/a.yaml
+	echo 192.0.2.2 >talos/nodes/controlplane/b.yaml
+	cat >"$b/yq" <<-'STUB'
+		#!/bin/sh
+		case "$*" in *LinkConfig*addresses*) ;; *) exit 1 ;; esac
+		shift 3
+		cat "$@"
+	STUB
+	cat >"$b/mise" <<-'STUB'
+		#!/bin/sh
+		[ "$1" = which ] && command -v "$2"
+		exit 0
+	STUB
+	cat >"$b/op" <<-'STUB'
+		#!/bin/sh
+		[ "$1" = document ] && echo stub-bundle
+		exit 0
+	STUB
+	cat >"$b/talosctl" <<-STUB
+		#!/bin/sh
+		echo "\$*" >>calls
+		[ "\$1" = gen ] && cat >bundle-seen
+		case " \$* " in *" ${1:-none} "*) exit 1 ;; esac
+		while [ \$# -gt 0 ]; do [ "\$1" = --output ] && echo generated >"\$2"; shift; done
+		exit 0
+	STUB
 	chmod +x "$b"/*
-	PATH="$b:/usr/bin:/bin" TMPDIR="$BATS_TEST_TMPDIR/tmp" HOME="$BATS_TEST_TMPDIR" OP_SERVICE_ACCOUNT_TOKEN=stub \
-		CLAUDE_CODE_REMOTE=true CCENV_UPDATED=1 CCENV_SKIP_INSTALL=1 run bash "$script"
+	touch -t 202001010000 talos/clusterconfig/talosconfig
+	echo 1 >uptime
+	PATH="$b:/usr/bin:/bin" HOME="$BATS_TEST_TMPDIR" OP_SERVICE_ACCOUNT_TOKEN=stub CCENV_UPTIME_FILE="$PWD/uptime" \
+		CLAUDE_CODE_REMOTE=true CCENV_UPDATED=1 CCENV_SKIP_INSTALL=1 bash "$script"
+}
+
+@test "gen-config writes a private talosconfig from the node files" {
+	run _run_talos_block
 	[ "$status" -eq 0 ]
+	cd "$BATS_TEST_TMPDIR"
 	[[ "$output" == *"talosconfig generated from 1Password talsecret"* ]]
-	grep -q '^gen config kubernetes https://192.0.2.1:6443 .*--output-types talosconfig' calls
+	grep -q '^gen config kubernetes https://192.0.2.1:6443 --with-secrets /dev/stdin --output-types talosconfig .*--force$' calls
 	grep -q 'config endpoint 192.0.2.1 192.0.2.2$' calls
 	grep -q 'config node 192.0.2.1 192.0.2.2$' calls
 	grep -q '^kubeconfig .*--nodes 192.0.2.1' calls
-	[ "$(find talos/clusterconfig/talosconfig -perm 600)" = talos/clusterconfig/talosconfig ]
-	! grep -rq stub-bundle tmp
+	[ "$(cat bundle-seen)" = stub-bundle ]
+	[ "$(cat talos/clusterconfig/talosconfig)" = generated ]
+	[ "$(find talos/clusterconfig -type f -perm 600)" = talos/clusterconfig/talosconfig ]
+}
+
+@test "a failed gen-config leaves the older talosconfig alone" {
+	local step
+	for step in gen endpoint node; do
+		run _run_talos_block "$step"
+		[ "$status" -eq 0 ]
+		[[ "$output" == *"STILL IN PLACE"* ]]
+		[ ! -s "$BATS_TEST_TMPDIR/talos/clusterconfig/talosconfig" ]
+		[ "$(find "$BATS_TEST_TMPDIR/talos/clusterconfig" -type f | wc -l)" -eq 1 ]
+	done
 }
 
 # ccenv_predates_boot — the guard that tells a talosconfig this session

@@ -519,7 +519,7 @@ talos)
 	# skips gen-config entirely, which also skips the kubeconfig fetch nested
 	# inside it. Observed on 2026-09-06 and 2026-09-07: both runs found the
 	# SAME file, mtime 2026-09-05 06:01, and neither exercised gen-config at
-	# all — so the TALOS_SECRETBOX_SECRET fix shipped on 09-06 sat unproven for
+	# all — so a fix shipped on 09-06 sat unproven for
 	# two days while the hook reported success.
 	#
 	# Regenerate OVER a foreign config rather than deleting it first: if
@@ -543,20 +543,26 @@ talos)
 			done < <("$CCENV_YQ" -r -N 'select(.kind == "LinkConfig") | .addresses[0].address | sub("/.*", "")' talos/nodes/controlplane/*.yaml 2>/dev/null)
 		fi
 		if [ -n "$CCENV_TALOSCTL" ] && [ "${#CCENV_NODE_IPS[@]}" -gt 0 ]; then
-			CCENV_TALSECRET="$(mktemp)"
-			if op document get talsecret --vault Talos >"$CCENV_TALSECRET" 2>/dev/null &&
-				[ -s "$CCENV_TALSECRET" ] &&
-				mkdir -p talos/clusterconfig &&
+			# Built in a private temporary file and moved into place, so a failure at
+			# any step leaves an older working config as it was. The secrets document
+			# only passes through a pipe, never the disk.
+			mkdir -p talos/clusterconfig
+			CCENV_TALOSCONFIG="$(mktemp talos/clusterconfig/.talosconfig.XXXXXX)"
+			if CCENV_TALSECRET="$(op document get talsecret --vault Talos 2>/dev/null)" &&
+				[ -n "$CCENV_TALSECRET" ] &&
 				"$CCENV_TALOSCTL" gen config kubernetes "https://${CCENV_NODE_IPS[0]}:6443" \
-					--with-secrets "$CCENV_TALSECRET" --output-types talosconfig \
-					--output talos/clusterconfig/talosconfig --force &&
-				"$CCENV_TALOSCTL" --talosconfig talos/clusterconfig/talosconfig config endpoint "${CCENV_NODE_IPS[@]}" &&
-				"$CCENV_TALOSCTL" --talosconfig talos/clusterconfig/talosconfig config node "${CCENV_NODE_IPS[@]}"; then
-				chmod 600 talos/clusterconfig/talosconfig
+					--with-secrets /dev/stdin --output-types talosconfig \
+					--output "$CCENV_TALOSCONFIG" --force <<<"$CCENV_TALSECRET" >/dev/null 2>&1 &&
+				"$CCENV_TALOSCTL" --talosconfig "$CCENV_TALOSCONFIG" config endpoint "${CCENV_NODE_IPS[@]}" &&
+				"$CCENV_TALOSCTL" --talosconfig "$CCENV_TALOSCONFIG" config node "${CCENV_NODE_IPS[@]}" &&
+				chmod 600 "$CCENV_TALOSCONFIG" &&
+				mv -f "$CCENV_TALOSCONFIG" talos/clusterconfig/talosconfig; then
 				CCENV_GENCONFIG=1
+				# Full machine configs that an older version of this hook rendered.
+				rm -f talos/clusterconfig/kubernetes-*.yaml
 			fi
-			rm -f "$CCENV_TALSECRET"
-			unset CCENV_TALSECRET
+			rm -f "$CCENV_TALOSCONFIG"
+			unset CCENV_TALSECRET CCENV_TALOSCONFIG
 		fi
 		if [ -n "$CCENV_GENCONFIG" ]; then
 			log "Talos: talosconfig generated from 1Password talsecret."

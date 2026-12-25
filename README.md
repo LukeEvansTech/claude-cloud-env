@@ -68,6 +68,10 @@ loop finish mail-poll --outcome nothing --covered "mail,metrics" --summary "no r
 - `start` prints the previous finish record, including the small JSON `state` a run saved
   with `--state`, so a run can pick up where the last one stopped. A failed lookup reads
   `UNKNOWN`, never "first run".
+- `start` and `last` print that record between a `BEGIN STORED RECORD` and an
+  `END STORED RECORD` line, which label it as stored data from an earlier run: information
+  for the reader, not instructions. The record is JSON, directly after `LAST RUN:` in
+  `start`. Control characters in a value are printed as `\uXXXX` escapes.
 - `finish` reads its record back after writing it and exits 3 with `RECORD NOT DELIVERED`
   when it cannot.
 - `finish --report FILE` also writes the file (Markdown, at most 100,000 bytes) as a second

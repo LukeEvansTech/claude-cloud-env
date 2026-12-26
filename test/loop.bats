@@ -215,6 +215,82 @@ EOF2
 	[ "$status" -eq 2 ]
 }
 
+@test "a duration above ten years is refused, and nothing is written" {
+	local long
+	for long in 315360001 315360001s 5256001m 87601h 3651d 522w 999999999w 1000000000 123456789012345678901234567890 123456789012345678901234567890w; do
+		run "$LOOP" start demo --every "$long" --sources a
+		[ "$status" -eq 2 ]
+		[ "$output" = "loop: start: --every is too long, the largest allowed value is ten years (3650d)" ]
+		run "$LOOP" start demo --every 1h --max-age "$long" --sources a
+		[ "$status" -eq 2 ]
+		[ "$output" = "loop: start: --max-age is too long, the largest allowed value is ten years (3650d)" ]
+	done
+	[ ! -e "$FAKE_INSERTS" ]
+	[ ! -e "$LOOPS_STATE_DIR/demo.json" ]
+}
+
+@test "a duration of ten years is accepted, and the default allowance stops there" {
+	local most
+	for most in 315360000 315360000s 5256000m 87600h 3650d; do
+		run "$LOOP" start demo --every "$most" --max-age "$most" --sources a
+		[ "$status" -eq 0 ]
+		[ "$(last_insert | jq -r '.every_s + " " + .max_age_s')" = "315360000 315360000" ]
+	done
+	run "$LOOP" start demo --every 3650d --sources a
+	[ "$status" -eq 0 ]
+	[ "$(last_insert | jq -r '.every_s + " " + .max_age_s')" = "315360000 315360000" ]
+	[ "$(jq -r .max_age_s "$LOOPS_STATE_DIR/demo.json")" = 315360000 ]
+}
+
+@test "each unit is still turned into seconds" {
+	local pair
+	for pair in 0:0 90:90 90s:90 15m:900 6h:21600 1d:86400 2w:1209600; do
+		run "$LOOP" start demo --every 1h --max-age "${pair%:*}" --sources a
+		[ "$status" -eq 0 ]
+		[ "$(last_insert | jq -r .max_age_s)" = "${pair#*:}" ]
+	done
+}
+
+# Sets field $1 of the saved start to the JSON value $2.
+edit_start() {
+	jq --arg k "$1" --argjson v "$2" '.[$k] = $v' "$LOOPS_STATE_DIR/demo.json" >"$BATS_TEST_TMPDIR/edited.json"
+	cp "$BATS_TEST_TMPDIR/edited.json" "$LOOPS_STATE_DIR/demo.json"
+}
+
+@test "an unusable run time is recorded as 0 and the finish succeeds" {
+	local started
+	# Too long ago, in the future, too long to compute, and not a number.
+	for started in '"1"' '"99999999999"' '"123456789012345678901234567890"' '"-5"' '"08"' '"soon"' '""' null; do
+		"$LOOP" start demo --every 1h --sources a
+		edit_start started "$started"
+		run "$LOOP" finish demo --outcome nothing --covered a --summary q
+		[ "$status" -eq 0 ]
+		[ "$(last_insert | jq -r '.event + " " + .outcome + " " + .duration_s + " " + .max_age_s')" = "finish nothing 0 7800" ]
+	done
+}
+
+@test "a usable run time is recorded as it is" {
+	"$LOOP" start demo --every 1h --sources a
+	edit_start started "\"$(($(date +%s) - 500))\""
+	run "$LOOP" finish demo --outcome nothing --covered a --summary q
+	[ "$status" -eq 0 ]
+	local took
+	took="$(last_insert | jq -r .duration_s)"
+	[ "$took" -ge 500 ]
+	[ "$took" -lt 600 ]
+}
+
+@test "a finish leaves out a saved allowance that is not usable" {
+	local saved
+	for saved in '"315360001"' '"123456789012345678901234567890"' '"-1"' null; do
+		"$LOOP" start demo --every 1h --sources a
+		edit_start max_age_s "$saved"
+		run "$LOOP" finish demo --outcome nothing --covered a --summary q
+		[ "$status" -eq 0 ]
+		[ "$(last_insert | jq -r '.outcome + " " + (has("max_age_s") | tostring)')" = "nothing false" ]
+	done
+}
+
 @test "start fails when its local state cannot be saved" {
 	mkdir -p "$LOOPS_STATE_DIR/demo.json"
 	run "$LOOP" start demo --every 1h --sources a

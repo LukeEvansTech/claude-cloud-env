@@ -65,6 +65,8 @@ loop finish mail-poll --outcome nothing --covered "mail,metrics" --summary "no r
 - Outcomes are `changed`, `nothing`, `partial` and `failed`; only the first two count as a
   success. A claimed success with a blocked source, or with a declared source left
   unaccounted for, is recorded as `partial`.
+- `--every` and `--max-age` take a number of seconds, or a number with `s`, `m`, `h`, `d` or
+  `w`, up to ten years (`3650d`); `start` refuses a longer one with exit 2.
 - `start` prints the previous finish record, including the small JSON `state` a run saved
   with `--state`, so a run can pick up where the last one stopped. A failed lookup reads
   `UNKNOWN`, never "first run".

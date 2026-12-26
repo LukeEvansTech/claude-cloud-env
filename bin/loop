@@ -31,6 +31,8 @@ STATE_MAX_BYTES=4096
 # The log server stores a line of about 220 KB whole and drops larger ones silently.
 REPORT_MAX_BYTES=100000
 LOOKBACK="${LOOPS_LOOKBACK:-28d}"
+# Ten years, 3650d. The reader of the records takes no longer time than this.
+DURATION_MAX_S=315360000
 
 die() {
 	printf 'loop: %s\n' "$*" >&2
@@ -45,17 +47,41 @@ usage() {
 	exit 2
 }
 
-# 15m, 6h, 1d, 1w or bare seconds -> seconds.
+# 15m, 6h, 1d, 1w or bare seconds -> seconds. Returns 1 for a malformed value
+# and 2 for one above the limit.
 seconds() {
 	[[ "$1" =~ ^(0|[1-9][0-9]*)[smhdw]?$ ]] || return 1
+	local n="${1%[smhdw]}" unit=1
+	# By length first: the shell's arithmetic wraps on a long number.
+	[ "${#n}" -le "${#DURATION_MAX_S}" ] || return 2
 	case "$1" in
-	*s) echo "${1%s}" ;;
-	*m) echo $((${1%m} * 60)) ;;
-	*h) echo $((${1%h} * 3600)) ;;
-	*d) echo $((${1%d} * 86400)) ;;
-	*w) echo $((${1%w} * 604800)) ;;
-	*) echo "$1" ;;
+	*m) unit=60 ;;
+	*h) unit=3600 ;;
+	*d) unit=86400 ;;
+	*w) unit=604800 ;;
 	esac
+	n=$((n * unit))
+	[ "$n" -le "$DURATION_MAX_S" ] || return 2
+	echo "$n"
+}
+
+# Stops a start whose duration was refused. $1: the status of seconds, $2: the
+# flag, $3: the message for a malformed value.
+bad_duration() {
+	[ "$1" -ne 2 ] || die "start: $2 is too long, the largest allowed value is ten years (3650d)"
+	die "start: $3"
+}
+
+# Whether $1 is a plain number of seconds within the limit.
+in_limit() { [[ "$1" =~ ^(0|[1-9][0-9]{0,8})$ ]] && [ "$1" -le "$DURATION_MAX_S" ]; }
+
+# Seconds since the epoch time $1. 0, which the reader takes as not known, when
+# the clock or the start time gives no usable number: a finish never fails for it.
+elapsed() {
+	local s=0
+	[[ "$1" =~ ^[1-9][0-9]{0,11}$ ]] && s=$(($(date +%s) - $1))
+	in_limit "$s" || s=0
+	echo "$s"
 }
 
 # "a, b,c" -> one trimmed, lowercased name per line, sorted and unique.
@@ -168,11 +194,12 @@ cmd_start() {
 		esac
 	done
 	local every_s max_age_s
-	every_s="$(seconds "$every")" || die "start: --every needs a duration such as 15m, 6h, 1d"
+	every_s="$(seconds "$every")" || bad_duration $? --every "--every needs a duration such as 15m, 6h, 1d"
 	if [ -n "$max_age" ]; then
-		max_age_s="$(seconds "$max_age")" || die "start: bad --max-age"
+		max_age_s="$(seconds "$max_age")" || bad_duration $? --max-age "bad --max-age"
 	else
 		max_age_s=$((every_s * 2 + 600))
+		in_limit "$max_age_s" || max_age_s="$DURATION_MAX_S"
 	fi
 	sources="$(names "$sources" | paste -sd, -)"
 	[ -n "$sources" ] || die "start: --sources needs at least one name"
@@ -270,6 +297,8 @@ cmd_finish() {
 	if [ -s "$sf" ] && [ "$(jq -r '.session // ""' "$sf")" = "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" ]; then
 		run="$(jq -r .run "$sf")" started="$(jq -r .started "$sf")"
 		sources="$(jq -r .sources "$sf")" max_age_s="$(jq -r .max_age_s "$sf")"
+		# Left out of the record when unusable, so the start record's value stands.
+		in_limit "$max_age_s" || max_age_s=''
 	else
 		# No start in this sandbox: nothing declared, so nothing can be a success.
 		run="$(date +%s)-${RANDOM}" started="$(date +%s)" sources='' max_age_s=''
@@ -294,7 +323,7 @@ cmd_finish() {
 	line="$(jq -cn --arg app "$APP" --arg loop "$SLUG" --arg run "$run" --arg time "$(now)" \
 		--arg outcome "$outcome" --arg sources "$sources" --arg covered "$(printf '%s' "$cov" | paste -sd, -)" \
 		--arg blocked "$blocked" --arg unacc "$unacc" --arg summary "$summary" --arg needs "$needs" \
-		--arg state "$state" --arg max "$max_age_s" --arg dur "$(($(date +%s) - started))" \
+		--arg state "$state" --arg max "$max_age_s" --arg dur "$(elapsed "$started")" \
 		--arg note "$note" --arg session "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" \
 		--arg model "${ANTHROPIC_MODEL:-}" \
 		'{app:$app, loop:$loop, event:"finish", run:$run, _time:$time, outcome:$outcome,

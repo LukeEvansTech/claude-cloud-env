@@ -378,11 +378,21 @@ cmd_status() {
 	}
 	printf '%s\n' "$out" | jq -sr '
 		def h: (tonumber / 3600 * 10 | round / 10 | tostring) + "h";
-		map(select(type == "object" and (.loop | type) == "string")
+		def slug:
+			if type != "string" then "unknown"
+			elif test("^[a-z0-9][a-z0-9-]{1,40}\\z") then .
+			else "unknown" end;
+		def finish:
+			if . == null or . == "" then "none"
+			elif . == "changed" or . == "nothing" or . == "partial" or . == "failed" then .
+			else "unknown" end;
+		map(select(type == "object")
+			| .loop |= slug
+			| .outcome |= finish
 			| (.max_age_s // "" | if . == "" then "86400" else . end) as $max
 			| .state = (if (.retired_after | tonumber) >= 0 then "RETIRED"
 				elif (.age_s | tonumber) > ($max | tonumber) then "STALE" else "ok" end)
-			| .line = "\(.state) \(.loop): last success \(.age_s | h) ago, allowed \($max | h); last finish \(.outcome // "" | if . == "" then "none" else . end)")
+			| .line = "\(.state) \(.loop): last success \(.age_s | h) ago, allowed \($max | h); last finish \(.outcome)")
 		| sort_by((.state as $s | ["STALE", "ok", "RETIRED"] | index($s)), .loop)
 		| .[].line' || {
 		echo "STATUS: UNKNOWN, the reply was not loop records."

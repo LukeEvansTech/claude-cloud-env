@@ -436,6 +436,28 @@ J
 	[[ "${lines[2]}" == "RETIRED c-gone:"* ]]
 }
 
+@test "status keeps one line per loop and labels unfamiliar fields" {
+	cat >"$FAKE_QUERY" <<'J'
+{"loop":"a1","outcome":"changed","age_s":"0","retired_after":"-1"}
+{"loop":"late\n","outcome":"new","age_s":"90000","retired_after":"-1"}
+{"loop":"b2","outcome":"failed\u001b","age_s":"3600","retired_after":"-1"}
+{"loop":"c3","age_s":"0","retired_after":"-1"}
+{"loop":"d4","outcome":"","age_s":"0","retired_after":"-1"}
+{"loop":42,"outcome":false,"age_s":"0","retired_after":"1"}
+{"loop":"A5","outcome":null,"age_s":"0","retired_after":"1"}
+J
+	run "$LOOP" status
+	[ "$status" -eq 0 ]
+	[ "${#lines[@]}" -eq 7 ]
+	[ "${lines[0]}" = "STALE unknown: last success 25h ago, allowed 24h; last finish unknown" ]
+	[ "${lines[1]}" = "ok a1: last success 0h ago, allowed 24h; last finish changed" ]
+	[ "${lines[2]}" = "ok b2: last success 1h ago, allowed 24h; last finish unknown" ]
+	[[ "${lines[3]}" == "ok c3:"*"last finish none" ]]
+	[[ "${lines[4]}" == "ok d4:"*"last finish none" ]]
+	[[ "${lines[5]}" == "RETIRED unknown:"*"last finish unknown" ]]
+	[[ "${lines[6]}" == "RETIRED unknown:"*"last finish none" ]]
+}
+
 @test "a status query that fails or answers junk is unknown" {
 	FAKE_CURL_FAIL=1 run "$LOOP" status
 	[ "$status" -eq 4 ]

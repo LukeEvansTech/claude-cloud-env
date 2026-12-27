@@ -53,6 +53,11 @@ when that warning appears the identity has to be cleared per command
 
 ## Run records for scheduled runs
 
+The session hook refreshes `bin/loop` from `main` on cloud session start or resume.
+A session can therefore see new output before its snapshot is rebuilt. Sessions
+without a successful refresh can still use the previous copy. Check readers with
+both versions when the output changes.
+
 `bin/loop` gives a scheduled run an honest record. The run calls `loop start` first and
 `loop finish` last; each writes one JSON line to a VictoriaLogs server, where alert rules
 watch the age of every loop's last success, so a run that never fired is noticed too.

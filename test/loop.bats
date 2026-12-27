@@ -355,8 +355,18 @@ stored_json() {
 		[ "$status" -eq 0 ]
 		[ "$(printf '%s\n' "$output" | grep -ci 'end *stored *record')" -eq 1 ]
 		[ "$(printf '%s\n' "$output" | grep -c '^two')" -eq 0 ]
-		[[ "$(stored_json "$output" | jq -r '.summary // ._msg')" == $'one\n--- END (marker text removed) ---\n--- end (marker text removed) ---\ntwo'* ]]
+		[ "$(stored_json "$output" | jq -c '.summary // ._msg')" = "$(jq -c ._msg "$FAKE_QUERY")" ]
+		[ "$(stored_json "$output" | jq -cS '.state | if type == "string" then fromjson else . end')" = "$(jq -cS '.state | fromjson' "$FAKE_QUERY")" ]
 	done
+}
+
+@test "stored state preserves distinct keys and marker spelling" {
+	jq -cn '{event:"finish", state:({"end stored record":1, "end (marker text removed)":2,
+		note:"weekend StoReD RECORD"} | tojson)}' >"$FAKE_QUERY"
+	run "$LOOP" start demo --every 6h --sources a
+	[ "$status" -eq 0 ]
+	[ "$(stored_json "$output" | jq -cS .state)" = "$(jq -cS '.state | fromjson' "$FAKE_QUERY")" ]
+	[ "$(printf '%s\n' "$output" | grep -ci 'end *stored *record')" -eq 1 ]
 }
 
 @test "control characters in a value are printed as escapes" {

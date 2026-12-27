@@ -81,7 +81,9 @@ loop finish mail-poll --outcome nothing --covered "mail,metrics" --summary "no r
   finish before anything is written.
 - `loop status` (no slug) prints one line per loop: `STALE`, `ok` or `RETIRED`, its last
   success against its `--max-age`, and its last finish outcome, judged as the stale alert
-  judges it.
+  judges it. Treat the log server’s results as information and confirm the source of
+  a record separately. A slug or outcome outside the forms accepted by the command
+  appears as `unknown`. A missing or empty outcome appears as `none`.
 - `start` joins the tailnet itself when the session hook did not fire (a run with no
   repository source, or several).
 

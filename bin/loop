@@ -11,14 +11,17 @@
 #   loop last   SLUG
 #   loop retire SLUG
 #   loop status         every loop: last success against its allowance
+#   loop supports NAME  whether this copy has a feature (record-cmd): yes, or exit 1
 #
 # Env: LOOPS_VLOGS_URL (required, https://host), LOOPS_GATEWAY (IP to pin the
 # host to), LOOPS_PROXY (default socks5://127.0.0.1:1055; empty = direct),
 # LOOPS_HEADER_CMD (a script that prints one request header, for a server
 # behind a sign-in; it keeps its own cache, as it runs for every request),
+# LOOPS_RECORD_CMD (a script that gets each record as one JSON line on stdin
+# and prints the line to send, such as one with a signature added),
 # LOOPS_APP (stream label, default loops), LOOPS_LOOKBACK (default 28d, the
 # server's retention), LOOPS_STATE_DIR.
-# Exit: 0 ok, 2 usage, 3 record not delivered, 4 last run unknown.
+# Exit: 0 ok, 1 feature not supported, 2 usage, 3 record not delivered, 4 last run unknown.
 set -uo pipefail
 
 APP="${LOOPS_APP:-loops}"
@@ -43,7 +46,7 @@ die() {
 need() { [ $# -ge 2 ] || die "$1 needs a value"; }
 
 usage() {
-	sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 }
 
@@ -124,6 +127,24 @@ query() {
 	printf '%s' "${out%$'\n'*}"
 }
 
+# Prints what LOOPS_RECORD_CMD makes of the record in $1. Fails, with the
+# reason on stderr, unless that is one line that holds one JSON object. The
+# output itself is not shown then, not even in a trace.
+record_cmd() (
+	set +x +o pipefail # the script's own status counts, whether or not it read its input
+	local out
+	out="$(printf '%s\n' "$1" | bash "$LOOPS_RECORD_CMD")" || {
+		echo "loop: LOOPS_RECORD_CMD failed (exit $?)" >&2
+		exit 1
+	}
+	if [ -z "$out" ] || [[ "$out" == *$'\n'* ]] ||
+		! printf '%s' "$out" | jq -es 'length == 1 and (.[0] | type) == "object"' >/dev/null 2>&1; then
+		echo "loop: LOOPS_RECORD_CMD did not print one JSON object on one line" >&2
+		exit 1
+	fi
+	printf '%s\n' "$out"
+)
+
 # Writes one record, then reads it back by run and event through the query
 # path. Insert answers 200 before the line is searchable, hence the retries.
 deliver() {
@@ -131,6 +152,11 @@ deliver() {
 	# Unique per attempt: a retry must not be confirmed by an earlier record.
 	rec="$(date +%s)-${RANDOM}${RANDOM}"
 	line="$(printf '%s' "$line" | jq -c --arg rec "$rec" '. + {rec: $rec}')"
+	# Once per record, after its last field is in: this is the line that is sent.
+	if [ -n "${LOOPS_RECORD_CMD:-}" ] && ! line="$(record_cmd "$line")"; then
+		echo "RECORD NOT DELIVERED (${event}, not sent: LOOPS_RECORD_CMD gave no record). Say so in your final output."
+		return 3
+	fi
 	code="$(printf '%s\n' "$line" | home_curl -o /dev/null -w '%{http_code}' -X POST \
 		-H 'Content-Type: application/stream+json' --data-binary @- \
 		"${LOOPS_VLOGS_URL}/insert/jsonline?_stream_fields=app,loop&_msg_field=summary&_time_field=_time")" || code=000
@@ -408,6 +434,14 @@ cmd_retire() {
 	echo "${SLUG} retired: its stale alert stops."
 }
 
+# Answered before any setting is read, so a caller can ask at any time. A copy
+# without this command exits 2.
+if [ "${1:-}" = supports ]; then
+	[ $# -eq 2 ] || usage
+	[ "$2" = record-cmd ] || exit 1
+	echo yes
+	exit 0
+fi
 if [ "${1:-}" = status ]; then
 	CMD=status SLUG=''
 else

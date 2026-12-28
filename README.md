@@ -91,12 +91,29 @@ loop finish mail-poll --outcome nothing --covered "mail,metrics" --summary "no r
   appears as `unknown`. A missing or empty outcome appears as `none`.
 - `start` joins the tailnet itself when the session hook did not fire (a run with no
   repository source, or several).
+- `loop supports record-cmd` prints `yes` and exits 0 when this copy of `loop` knows
+  `LOOPS_RECORD_CMD` (below). Any other name exits 1, and a copy from before this command
+  exits 2. It needs no setting and sends no request, so a caller can ask before it relies on
+  the script.
 
 Configuration is by environment variable, so the script holds no hostname: `LOOPS_VLOGS_URL`
 (required), `LOOPS_GATEWAY` (address to pin that host to), `LOOPS_PROXY` and `LOOPS_HEADER_CMD`
 (a script that prints one request header, for a server behind a sign-in). An environment
 whose Tailscale OAuth client mints a tag other than `tag:claude-cloud` names it in
 `CCENV_TS_TAG`. Tests: `bats test/`.
+
+`LOOPS_RECORD_CMD` is optional: the path of a Bash script that may rewrite or sign a record
+before it is sent. Unset or empty, a record is sent as `loop` built it.
+
+- The script runs once for each record (`start`, `finish`, `report` and `retire`), in the
+  environment of `loop`. It gets the record as one JSON line on standard input and prints the
+  line to send on standard output. `loop` sends that line as it is.
+- Keep `app`, `loop`, `run`, `event` and `rec` as they are: `loop` finds the record again by
+  them. The log server drops a line much larger than 200 KB.
+- If the script fails, or prints anything other than one JSON object on one line, nothing is
+  sent. `loop` gives the reason on standard error, prints `RECORD NOT DELIVERED` and exits 3,
+  as for a failed send. It does not show what the script printed, so the script should write its
+  own reason to standard error.
 
 ## Environment catalog
 

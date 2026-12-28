@@ -494,3 +494,97 @@ J
 	[ "$(grep -c 'half' "$FAKE_HEADERS")" -eq 0 ]
 	[ "$(grep -c 'with-token' "$FAKE_HEADERS.args")" -eq 0 ]
 }
+
+# A record script in $LOOPS_RECORD_CMD, with the body $1. It counts its runs, and
+# keeps what it was given and its environment.
+record_script() {
+	export LOOPS_RECORD_CMD="$BATS_TEST_TMPDIR/record.sh" RECORD_SEEN="$BATS_TEST_TMPDIR/seen"
+	rm -f "$RECORD_SEEN" "$RECORD_SEEN.env"
+	# shellcheck disable=SC2016 # expanded by the script
+	printf '%s\n' 'line="$(cat)"' 'printf "%s\n" "$line" >>"$RECORD_SEEN"' 'env >"$RECORD_SEEN.env"' "$1" >"$LOOPS_RECORD_CMD"
+}
+
+@test "a record script's output is the line that is sent, for every kind of record" {
+	# The spaces show that the line is not written again on its way.
+	# shellcheck disable=SC2016 # expanded by the script
+	record_script 'printf "%s\n" "${line%\}}, \"mark\":  \"$(wc -l <"$RECORD_SEEN" | tr -d " ")\"}"'
+	run "$LOOP" start demo --every 6h --sources a
+	[ "$status" -eq 0 ]
+	{ head -c 99000 /dev/zero | tr '\0' x && printf '\n"é" ✓\n'; } >"$BATS_TEST_TMPDIR/report.md"
+	run "$LOOP" finish demo --outcome nothing --covered a --summary ok --report "$BATS_TEST_TMPDIR/report.md"
+	[ "$status" -eq 0 ]
+	run "$LOOP" retire demo
+	[ "$status" -eq 0 ]
+	# Four records, four runs of the script, each with every field in.
+	[ "$(jq -r '.event + .mark' "$FAKE_INSERTS" | paste -sd, -)" = "start1,finish2,report3,retire4" ]
+	[ "$(jq -r '.event + (has("rec") | tostring)' "$RECORD_SEEN" | paste -sd, -)" = "starttrue,finishtrue,reporttrue,retiretrue" ]
+	[ "$(sed 's/, "mark":  "[0-9]"}$/}/' "$FAKE_INSERTS")" = "$(cat "$RECORD_SEEN")" ]
+}
+
+@test "a record script runs once, however often the record is looked up" {
+	# shellcheck disable=SC2016 # expanded by the script
+	record_script 'printf "%s\n" "$line"'
+	FAKE_READBACK='{}' run "$LOOP" retire demo
+	[ "$status" -eq 3 ]
+	[ "$(grep -c 'rec:=' "$FAKE_HEADERS.args")" -eq 6 ]
+	[ "$(wc -l <"$RECORD_SEEN")" -eq 1 ]
+	[ "$(wc -l <"$FAKE_INSERTS")" -eq 1 ]
+}
+
+@test "a record script that gives no record stops the send" {
+	"$LOOP" start demo --every 1h --sources a
+	local before body
+	before="$(cat "$FAKE_INSERTS")"
+	# shellcheck disable=SC2016 # expanded by the scripts
+	for body in 'printf "%s\n" "$line"; echo "own reason" >&2; exit 7' ':' 'echo' 'echo hidden-text' 'echo "[1]"' 'echo "\"hidden-text\""' \
+		'printf "%s\n%s\n" "$line" "$line"' 'printf "%s%s\n" "$line" "$line"' 'echo hidden-text; printf "%s\n" "$line"' \
+		'printf "%s\n" "$line" | jq .' 'printf "%s\n" "${line%?}"'; do
+		record_script "$body"
+		run "$LOOP" finish demo --outcome nothing --covered a --summary q --report "$LOOP"
+		[ "$status" -eq 3 ]
+		[[ "$output" == *"loop: LOOPS_RECORD_CMD "* ]]
+		[[ "$output" == *"RECORD NOT DELIVERED (finish, not sent"* ]]
+		[[ "$output" != *"hidden-text"* ]]
+		[[ "$body" != *"own reason"* || "$output" == *"own reason"*"failed (exit 7)"* ]]
+		# Not in a trace either, and the finish that failed is the only record that was tried.
+		run bash -x "$LOOP" finish demo --outcome nothing --covered a --summary q
+		[ "$status" -eq 3 ]
+		[[ "$output" != *"hidden-text"* ]]
+		[ "$(wc -l <"$RECORD_SEEN")" -eq 2 ]
+	done
+	LOOPS_RECORD_CMD="$BATS_TEST_TMPDIR/none.sh" run "$LOOP" retire demo
+	[ "$status" -eq 3 ]
+	[ "$(cat "$FAKE_INSERTS")" = "$before" ]
+}
+
+@test "a record script has the environment of loop, and only records run it" {
+	export HTTPS_PROXY=http://proxy.example.test:3128 no_proxy=10.0.0.0/8
+	# shellcheck disable=SC2016 # expanded by the script
+	record_script 'printf "%s\n" "$line"'
+	run "$LOOP" last demo
+	run "$LOOP" status
+	[ ! -e "$RECORD_SEEN" ]
+	run "$LOOP" retire demo
+	[ "$status" -eq 0 ]
+	[ "$(grep -v '^\(_\|SHLVL\)=' "$RECORD_SEEN.env" | sort)" = "$(env | grep -v '^\(_\|SHLVL\)=' | sort)" ]
+}
+
+@test "an empty record script setting sends the record as it was built" {
+	LOOPS_RECORD_CMD='' run "$LOOP" retire demo
+	[ "$status" -eq 0 ]
+	[ "$(last_insert | jq -r 'keys_unsorted | join(",")')" = "app,loop,event,run,_time,summary,rec" ]
+}
+
+@test "supports answers offline, with no setting" {
+	unset LOOPS_VLOGS_URL
+	run "$LOOP" supports record-cmd
+	[ "$status" -eq 0 ]
+	[ "$output" = yes ]
+	run "$LOOP" supports something-else
+	[ "$status" -eq 1 ]
+	[ -z "$output" ]
+	run "$LOOP" supports
+	[ "$status" -eq 2 ]
+	[ ! -e "$FAKE_HEADERS.args" ]
+	[ ! -e "$LOOPS_STATE_DIR" ]
+}

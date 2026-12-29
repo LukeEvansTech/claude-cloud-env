@@ -303,6 +303,59 @@ edit_start() {
 	[ "$(last_insert | jq -r .outcome)" = "partial" ]
 }
 
+@test "a late finish leaves the next session's start in place" {
+	CLAUDE_CODE_REMOTE_SESSION_ID=one "$LOOP" start demo --every 1h --sources a
+	CLAUDE_CODE_REMOTE_SESSION_ID=two "$LOOP" start demo --every 1h --sources b
+	local second
+	second="$(last_insert | jq -r .run)"
+	[ "$(jq -r .run "$LOOPS_STATE_DIR/demo.json")" = "$second" ]
+
+	CLAUDE_CODE_REMOTE_SESSION_ID=one "$LOOP" finish demo --outcome nothing --covered a --summary q
+	[ "$(last_insert | jq -r '.outcome + " " + .sources')" = "nothing a" ]
+	[ "$(jq -r .run "$LOOPS_STATE_DIR/demo.json")" = "$second" ]
+
+	CLAUDE_CODE_REMOTE_SESSION_ID=two "$LOOP" finish demo --outcome changed --covered b --summary q
+	[ "$(last_insert | jq -r '.outcome + " " + .sources + " " + .run')" = "changed b $second" ]
+	[ -z "$(ls -A "$LOOPS_STATE_DIR")" ]
+}
+
+@test "a start during another run's delivery survives it" {
+	local session
+	for session in two one ''; do
+		CLAUDE_CODE_REMOTE_SESSION_ID="${session:+one}" "$LOOP" start demo --every 1h --sources a
+		# A curl that starts the next run before it sends the finish.
+		mkdir -p "$BATS_TEST_TMPDIR/slow"
+		cat >"$BATS_TEST_TMPDIR/slow/curl" <<-EOF
+			#!/usr/bin/env bash
+			export PATH="$PATH"
+			if [ ! -e "$BATS_TEST_TMPDIR/begun" ]; then
+				: >"$BATS_TEST_TMPDIR/begun"
+				CLAUDE_CODE_REMOTE_SESSION_ID="$session" "$LOOP" start demo --every 1h --sources b >/dev/null </dev/null
+			fi
+			exec curl "\$@"
+		EOF
+		chmod +x "$BATS_TEST_TMPDIR/slow/curl"
+		CLAUDE_CODE_REMOTE_SESSION_ID="${session:+one}" PATH="$BATS_TEST_TMPDIR/slow:$PATH" \
+			"$LOOP" finish demo --outcome nothing --covered a --summary q
+		[ "$(last_insert | jq -r '.outcome + " " + .sources')" = "nothing a" ]
+
+		CLAUDE_CODE_REMOTE_SESSION_ID="$session" "$LOOP" finish demo --outcome changed --covered b --summary q
+		[ "$(last_insert | jq -r '.outcome + " " + .sources')" = "changed b" ]
+		[ -z "$(ls -A "$LOOPS_STATE_DIR")" ]
+		rm "$BATS_TEST_TMPDIR/begun"
+	done
+}
+
+@test "an undelivered finish keeps its start for another try" {
+	export CLAUDE_CODE_REMOTE_SESSION_ID=one
+	"$LOOP" start demo --every 1h --sources a
+	FAKE_CURL_FAIL=1 run "$LOOP" finish demo --outcome nothing --covered a --summary q
+	[ "$status" -eq 3 ]
+	run "$LOOP" finish demo --outcome nothing --covered a --summary q
+	[ "$status" -eq 0 ]
+	[ "$(last_insert | jq -r .outcome)" = nothing ]
+}
+
 @test "start shows the newest saved state even when the last run saved none" {
 	echo '{"_time":"2026-01-02T00:00:00Z","event":"finish","outcome":"failed","_msg":"lookup failed"}' >"$FAKE_QUERY"
 	echo '{"_time":"2026-01-01T00:00:00Z","event":"finish","outcome":"nothing","_msg":"prev","state":"{\"n\":7}"}' >"$BATS_TEST_TMPDIR/state.out"

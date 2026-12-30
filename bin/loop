@@ -207,6 +207,53 @@ ensure_tailnet() {
 		echo "TAILNET NOT UP: records cannot reach home. See ${STATE_DIR}/hook.log."
 }
 
+# Where a start is kept until its finish. Each session has a file of its own, so a
+# late finish cannot use or remove another session's start. SLUG.json holds the
+# newest start of any session, for scripts that look up the current run there.
+# Both are the same file when there is no session ID.
+start_files() {
+	local key
+	key="$(printf '%s' "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" | tr -cd 'A-Za-z0-9_-' | head -c 100)"
+	[ -z "$key" ] || printf '%s\n' "${STATE_DIR}/${SLUG}.${key}.json"
+	printf '%s\n' "${STATE_DIR}/${SLUG}.json"
+}
+
+# Saves the start in $1. Each file is moved into place whole, so a reader never
+# sees half of one.
+save_start() {
+	local f tmp
+	[ -n "$1" ] || return 1
+	while IFS= read -r f; do
+		[ ! -d "$f" ] && tmp="$(mktemp "${STATE_DIR}/start.XXXXXX")" || return 1
+		if ! printf '%s\n' "$1" >"$tmp" || ! mv -f "$tmp" "$f"; then
+			rm -f "$tmp"
+			return 1
+		fi
+	done < <(start_files)
+}
+
+# Prints this session's start. Sandboxes are reused: a start from another session
+# is not this run's.
+saved_start() {
+	local f saved
+	while IFS= read -r f; do
+		saved="$(cat "$f" 2>/dev/null)" || continue
+		printf '%s' "$saved" | jq -e --arg s "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" \
+			'(.session // "") == $s' >/dev/null 2>&1 || continue
+		printf '%s\n' "$saved"
+		return 0
+	done < <(start_files)
+	return 1
+}
+
+# Removes the start of run $1. A later run's start stays.
+drop_start() {
+	local f
+	while IFS= read -r f; do
+		if [ "$(jq -r '.run // ""' "$f" 2>/dev/null)" = "$1" ]; then rm -f "$f"; fi
+	done < <(start_files)
+}
+
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 cmd_start() {
@@ -234,9 +281,9 @@ cmd_start() {
 	local run started_epoch
 	started_epoch="$(date +%s)"
 	run="${started_epoch}-${RANDOM}"
-	jq -n --arg run "$run" --arg t "$started_epoch" --arg s "$sources" --arg m "$max_age_s" \
+	save_start "$(jq -n --arg run "$run" --arg t "$started_epoch" --arg s "$sources" --arg m "$max_age_s" \
 		--arg session "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" \
-		'{run:$run, started:$t, sources:$s, max_age_s:$m, session:$session}' >"${STATE_DIR}/${SLUG}.json" ||
+		'{run:$run, started:$t, sources:$s, max_age_s:$m, session:$session}')" ||
 		die "start: cannot save run state in ${STATE_DIR}"
 
 	# State comes from the newest finish that saved one: a later run that
@@ -317,12 +364,10 @@ cmd_finish() {
 		[ "$report_bytes" -le "$REPORT_MAX_BYTES" ] || die "finish: report is ${report_bytes} bytes, limit ${REPORT_MAX_BYTES}"
 	fi
 
-	local note='' run started sources max_age_s
-	local sf="${STATE_DIR}/${SLUG}.json"
-	# Sandboxes are reused: a start file from another session is not this run's.
-	if [ -s "$sf" ] && [ "$(jq -r '.session // ""' "$sf")" = "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" ]; then
-		run="$(jq -r .run "$sf")" started="$(jq -r .started "$sf")"
-		sources="$(jq -r .sources "$sf")" max_age_s="$(jq -r .max_age_s "$sf")"
+	local note='' run started sources max_age_s saved
+	if saved="$(saved_start)"; then
+		run="$(jq -r .run <<<"$saved")" started="$(jq -r .started <<<"$saved")"
+		sources="$(jq -r .sources <<<"$saved")" max_age_s="$(jq -r .max_age_s <<<"$saved")"
 		# Left out of the record when unusable, so the start record's value stands.
 		in_limit "$max_age_s" || max_age_s=''
 	else
@@ -366,7 +411,7 @@ cmd_finish() {
 			'{app:$app, loop:$loop, event:"report", run:$run, _time:$time, summary:"report", report:$report}')"
 		deliver "$line" "$run" report || rc=3
 	fi
-	[ "$rc" = 0 ] && rm -f "$sf"
+	[ "$rc" = 0 ] && drop_start "$run"
 	return "$rc"
 }
 
